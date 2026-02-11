@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "202965245582",
+    "project_id": "sl-bus-finder",
+    "storage_bucket": "sl-bus-finder.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:202965245582:android:933c45e8a18dfe1c7a73df",
+        "android_client_info": {
+          "package_name": "com.example.sl_bus_finder"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAdoKKdG9WEkWsEtKv9JS8gUGETx2T7UlE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
