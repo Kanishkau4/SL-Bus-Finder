@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../config/theme.dart';
 import '../models/emergency_contact.dart';
 import '../services/firebase_service.dart';
 

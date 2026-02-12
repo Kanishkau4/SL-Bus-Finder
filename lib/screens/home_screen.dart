@@ -297,7 +297,7 @@ class _HomeContent extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
 
-                _PopularRouteCard(
+                const _PopularRouteCard(
                   routeNumber: '1',
                   routeName: 'කොළඹ - මහනුවර',
                   distance: '116 km',
@@ -306,7 +306,7 @@ class _HomeContent extends StatelessWidget {
                   icon: Icons.directions_bus,
                 ),
                 const SizedBox(height: 12),
-                _PopularRouteCard(
+                const _PopularRouteCard(
                   routeNumber: '2',
                   routeName: 'කොළඹ - ගාල්ල',
                   distance: '126 km',
@@ -315,7 +315,7 @@ class _HomeContent extends StatelessWidget {
                   icon: Icons.directions_bus,
                 ),
                 const SizedBox(height: 12),
-                _PopularRouteCard(
+                const _PopularRouteCard(
                   routeNumber: 'E01',
                   routeName: 'කොළඹ - මහනුවර (අධිවේගී)',
                   distance: '90 km',
@@ -324,7 +324,7 @@ class _HomeContent extends StatelessWidget {
                   icon: Icons.speed_rounded,
                 ),
                 const SizedBox(height: 12),
-                _PopularRouteCard(
+                const _PopularRouteCard(
                   routeNumber: '32',
                   routeName: 'මහනුවර - නුවරඑළිය',
                   distance: '80 km',

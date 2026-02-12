@@ -272,15 +272,15 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
                       color: Colors.grey.shade50,
                       borderRadius: BorderRadius.circular(16),
                     ),
-                    child: Column(
+                    child: const Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
+                        Text(
                           '📋 NTC ගාස්තු වගුව',
                           style: TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 15),
                         ),
-                        const SizedBox(height: 12),
+                        SizedBox(height: 12),
                         _FareTableRow('සාමාන්‍ය', 'Rs.40 + Rs.2.50/km'),
                         _FareTableRow('අර්ධ සුපිරි', 'Rs.60 + Rs.3.80/km'),
                         _FareTableRow('සුපිරි', 'Rs.80 + Rs.5.50/km'),
