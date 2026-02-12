@@ -35,7 +35,14 @@ class RouteProvider extends ChangeNotifier {
     _interchangeResults = [];
     notifyListeners();
     try {
-      _searchResults = await _firebaseService.searchRoutes(start, end);
+      // Search for routes containing start location
+      final startResults = await _firebaseService.searchRoutes(start);
+
+      // Filter results that also contain end location
+      _searchResults = startResults.where((route) {
+        final routeString = '${route.from} ${route.to}'.toLowerCase();
+        return routeString.contains(end.toLowerCase());
+      }).toList();
 
       // Direct route නැත්නම් interchange options හොයන්න
       if (_searchResults.isEmpty) {

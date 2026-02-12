@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../config/theme.dart';
-import '../services/offline_service.dart';
+import '../models/bus_route.dart';
+import '../services/preferences_service.dart';
 
 class SavedRoutesScreen extends StatefulWidget {
   const SavedRoutesScreen({super.key});
@@ -11,7 +12,9 @@ class SavedRoutesScreen extends StatefulWidget {
 }
 
 class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
-  List<Map<String, dynamic>> _savedRoutes = [];
+  List<BusRoute> _savedRoutes = [];
+  bool _isLoading = true;
+  final _prefsService = PreferencesService();
 
   @override
   void initState() {
@@ -19,188 +22,270 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
     _loadSavedRoutes();
   }
 
-  void _loadSavedRoutes() {
-    setState(() {
-      _savedRoutes = OfflineService.getSavedRoutes();
-    });
+  Future<void> _loadSavedRoutes() async {
+    try {
+      final routes = await _prefsService.getSavedRoutes();
+
+      setState(() {
+        _savedRoutes = routes;
+        _isLoading = false;
+      });
+    } catch (e) {
+      debugPrint('Error loading saved routes: $e');
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _removeRoute(int index) async {
+    final success = await _prefsService.removeRoute(index);
+
+    if (success) {
+      setState(() => _savedRoutes.removeAt(index));
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('මාර්ගය ඉවත් කරන ලදී'),
+            backgroundColor: AppTheme.primaryRed,
+            behavior: SnackBarBehavior.floating,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        );
+      }
+    }
+  }
+
+  /// Call this static method from other screens to save a route
+  static Future<bool> saveRoute(BusRoute route) async {
+    final prefsService = PreferencesService();
+    return await prefsService.saveRoute(route);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Save කරපු මාර්ග 📌'),
-        backgroundColor: AppTheme.primaryRed,
-        foregroundColor: Colors.white,
-        elevation: 0,
-      ),
-      body: _savedRoutes.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+      backgroundColor: Colors.grey.shade50,
+      body: CustomScrollView(
+        slivers: [
+          // ✨ Gradient Header
+          SliverToBoxAdapter(
+            child: Container(
+              padding: EdgeInsets.only(
+                top: MediaQuery.of(context).padding.top + 16,
+                left: 24,
+                right: 24,
+                bottom: 28,
+              ),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Colors.orange.shade800, Colors.orange.shade500],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: const BorderRadius.only(
+                  bottomLeft: Radius.circular(32),
+                  bottomRight: Radius.circular(32),
+                ),
+              ),
+              child: Row(
                 children: [
-                  Icon(Icons.bookmark_border_rounded,
-                      size: 80, color: Colors.grey.shade300),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Save කරපු මාර්ග නැත',
-                    style: TextStyle(
-                      fontSize: 18,
-                      color: Colors.grey.shade500,
-                      fontWeight: FontWeight.w500,
+                  // Back button
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(Icons.arrow_back_rounded,
+                          color: Colors.white),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'මාර්ගයක් සොයා 📌 බොත්තම ඔබන්න',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey.shade400,
-                    ),
+                  const SizedBox(width: 16),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Save කරපු මාර්ග 📌',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.white.withOpacity(0.8),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'ඔබේ මාර්ග',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
+            ).animate().fadeIn(duration: 400.ms).slideY(begin: -0.1, end: 0),
+          ),
+
+          if (_isLoading)
+            const SliverFillRemaining(
+              child: Center(
+                child: CircularProgressIndicator(color: Colors.orange),
+              ),
             )
-          : ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: _savedRoutes.length,
-              itemBuilder: (context, index) {
-                final route = _savedRoutes[index];
-                return Dismissible(
-                  key: Key(route['routeNumber'] ?? index.toString()),
-                  direction: DismissDirection.endToStart,
-                  background: Container(
-                    alignment: Alignment.centerRight,
-                    padding: const EdgeInsets.only(right: 20),
-                    margin: const EdgeInsets.only(bottom: 12),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade400,
-                      borderRadius: BorderRadius.circular(20),
+          else if (_savedRoutes.isEmpty)
+            SliverFillRemaining(
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.bookmark_border_rounded,
+                        size: 72, color: Colors.grey.shade300),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Save කරපු මාර්ග නැත',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade500,
+                      ),
                     ),
-                    child: const Icon(Icons.delete_rounded,
-                        color: Colors.white, size: 28),
-                  ),
-                  onDismissed: (direction) async {
-                    await OfflineService.removeRoute(
-                        route['routeNumber'] ?? '');
-                    _loadSavedRoutes();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('මාර්ගය ඉවත් කරන ලදී'),
-                          backgroundColor: Colors.orange,
-                        ),
-                      );
-                    }
-                  },
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.05),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                    const SizedBox(height: 8),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 48),
+                      child: Text(
+                        'මාර්ග සෙවීමේදී ❤️ ඔබන්න save කරන්න',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 14, color: Colors.grey.shade400),
+                      ),
                     ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 56,
-                          height: 56,
+                  ],
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.all(24),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final route = _savedRoutes[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Dismissible(
+                        key: Key('${route.routeNumber}_${route.from}_$index'),
+                        direction: DismissDirection.endToStart,
+                        background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 20),
                           decoration: BoxDecoration(
-                            gradient: AppTheme.primaryGradient,
-                            borderRadius: BorderRadius.circular(16),
+                            color: Colors.red.shade50,
+                            borderRadius: BorderRadius.circular(20),
                           ),
-                          child: Center(
-                            child: Text(
-                              route['routeNumber'] ?? '?',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                              ),
-                            ),
-                          ),
+                          child: Icon(Icons.delete, color: Colors.red.shade400),
                         ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        onDismissed: (_) => _removeRoute(index),
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.05),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Row(
                             children: [
-                              Text(
-                                route['routeName'] ?? 'Unknown Route',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 15,
+                              Container(
+                                width: 56,
+                                height: 56,
+                                decoration: BoxDecoration(
+                                  gradient: AppTheme.primaryGradient,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    route.routeNumber,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Icon(Icons.straighten,
-                                      size: 14, color: Colors.grey.shade500),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${route['totalDistance'] ?? '?'} km',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: Colors.grey.shade600,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: Colors.green.shade50,
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      '${route['operator'] ?? 'SLTB'}',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: Colors.green.shade700,
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      route.getDisplayName(true),
+                                      style: const TextStyle(
                                         fontWeight: FontWeight.w600,
+                                        fontSize: 15,
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Icon(Icons.offline_pin_rounded,
-                                      size: 14, color: Colors.blue.shade400),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'Offline available',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.blue.shade400,
-                                      fontWeight: FontWeight.w500,
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${route.from} → ${route.to}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey.shade500,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                    if (route.normalFare != null) ...[
+                                      const SizedBox(height: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.deepGreen
+                                              .withOpacity(0.1),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          'Rs. ${route.normalFare!.toStringAsFixed(0)}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppTheme.deepGreen,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.bookmark_rounded,
+                                color: Colors.orange.shade600,
                               ),
                             ],
                           ),
                         ),
-                        Icon(Icons.chevron_right_rounded,
-                            color: Colors.grey.shade400),
-                      ],
-                    ),
-                  )
-                      .animate(delay: (100 * index).ms)
-                      .fadeIn()
-                      .slideX(begin: 0.05, end: 0),
-                );
-              },
+                      ),
+                    )
+                        .animate()
+                        .fadeIn(delay: (80 * index).ms, duration: 400.ms)
+                        .slideX(begin: 0.05, end: 0);
+                  },
+                  childCount: _savedRoutes.length,
+                ),
+              ),
             ),
+        ],
+      ),
     );
   }
 }

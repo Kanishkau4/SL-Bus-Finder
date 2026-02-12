@@ -1,31 +1,39 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class EmergencyContact {
   final String id;
   final String name;
-  final String nameSinhala;
+  final String nameSi;
   final String number;
   final String category;
   final String icon;
+  final int order;
 
   EmergencyContact({
     required this.id,
     required this.name,
-    required this.nameSinhala,
+    this.nameSi = '',
     required this.number,
-    required this.category,
-    required this.icon,
+    this.category = '',
+    this.icon = 'phone',
+    this.order = 0,
   });
 
-  factory EmergencyContact.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+  factory EmergencyContact.fromFirestore(
+      Map<String, dynamic> data, String docId) {
     return EmergencyContact(
-      id: doc.id,
+      id: docId,
       name: data['name'] ?? '',
-      nameSinhala: data['nameSinhala'] ?? '',
+      nameSi: data['name_si'] ?? '',
       number: data['number'] ?? '',
       category: data['category'] ?? '',
       icon: data['icon'] ?? 'phone',
+      order: data['order'] ?? 0,
     );
+  }
+
+  get nameSinhala => null;
+
+  String getDisplayName(bool isSinhala) {
+    if (isSinhala && nameSi.isNotEmpty) return nameSi;
+    return name;
   }
 }

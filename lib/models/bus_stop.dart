@@ -1,39 +1,44 @@
 class BusStop {
+  final String id;
   final String name;
-  final String sinhala;
+  final String nameSi;
   final double lat;
   final double lng;
-  final double distanceFromStart;
-  final int order;
+  final bool hasCoords;
 
   BusStop({
+    required this.id,
     required this.name,
-    required this.sinhala,
-    required this.lat,
-    required this.lng,
-    required this.distanceFromStart,
-    required this.order,
+    this.nameSi = '',
+    this.lat = 0.0,
+    this.lng = 0.0,
+    this.hasCoords = false,
   });
 
-  factory BusStop.fromMap(Map<String, dynamic> map) {
+  factory BusStop.fromFirestore(Map<String, dynamic> data, String docId) {
     return BusStop(
-      name: map['name'] ?? '',
-      sinhala: map['sinhala'] ?? '',
-      lat: (map['lat'] ?? 0).toDouble(),
-      lng: (map['lng'] ?? 0).toDouble(),
-      distanceFromStart: (map['distanceFromStart'] ?? 0).toDouble(),
-      order: map['order'] ?? 0,
+      id: docId,
+      name: data['name'] ?? '',
+      nameSi: data['name_si'] ?? '',
+      lat: (data['lat'] as num?)?.toDouble() ?? 0.0,
+      lng: (data['lng'] as num?)?.toDouble() ?? 0.0,
+      hasCoords: data['has_coords'] ?? false,
     );
   }
 
-  Map<String, dynamic> toMap() {
-    return {
-      'name': name,
-      'sinhala': sinhala,
-      'lat': lat,
-      'lng': lng,
-      'distanceFromStart': distanceFromStart,
-      'order': order,
-    };
+  String getDisplayName(bool isSinhala) {
+    if (isSinhala && nameSi.isNotEmpty) return nameSi;
+    return name;
+  }
+
+  static BusStop fromMap(String id, Map<String, dynamic> data) {
+    return BusStop(
+      id: id,
+      name: data['name'] ?? '',
+      nameSi: data['name_si'] ?? '',
+      lat: (data['lat'] as num?)?.toDouble() ?? 0.0,
+      lng: (data['lng'] as num?)?.toDouble() ?? 0.0,
+      hasCoords: data['has_coords'] ?? false,
+    );
   }
 }

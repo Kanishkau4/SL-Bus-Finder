@@ -27,6 +27,8 @@ class AppTheme {
     end: Alignment.bottomRight,
   );
 
+  static Color? bgLight;
+
   static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,

@@ -1,91 +1,77 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'bus_stop.dart';
-
 class BusRoute {
   final String id;
   final String routeNumber;
-  final String routeName;
-  final String type; // normal, semi_luxury, luxury, expressway
-  final String operator_; // SLTB, Private
-  final double totalDistance;
-  final List<BusStop> stops;
-  final bool isActive;
+  final String from;
+  final String to;
+  final String? fromSi;
+  final String? toSi;
+  final double? normalFare;
+  final double? expresswayFare;
+  final List<String>? stops;
+  final Map<String, dynamic>? schedule;
 
   BusRoute({
     required this.id,
     required this.routeNumber,
-    required this.routeName,
-    required this.type,
-    required this.operator_,
-    required this.totalDistance,
-    required this.stops,
-    this.isActive = true,
+    required this.from,
+    required this.to,
+    this.fromSi,
+    this.toSi,
+    this.normalFare,
+    this.expresswayFare,
+    this.stops,
+    this.schedule,
   });
 
-  factory BusRoute.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
+  factory BusRoute.fromMap(String id, Map<String, dynamic> map) {
     return BusRoute(
-      id: doc.id,
-      routeNumber: data['routeNumber'] ?? '',
-      routeName: data['routeName'] ?? '',
-      type: data['type'] ?? 'normal',
-      operator_: data['operator'] ?? 'SLTB',
-      totalDistance: (data['totalDistance'] ?? 0).toDouble(),
-      stops: (data['stops'] as List<dynamic>? ?? [])
-          .map((s) => BusStop.fromMap(s as Map<String, dynamic>))
-          .toList(),
-      isActive: data['isActive'] ?? true,
+      id: id,
+      routeNumber: map['route_number'] ?? '',
+      from: map['from'] ?? '',
+      to: map['to'] ?? '',
+      fromSi: map['from_si'],
+      toSi: map['to_si'],
+      normalFare: (map['normal_fare'] as num?)?.toDouble(),
+      expresswayFare: (map['expressway_fare'] as num?)?.toDouble(),
+      stops: (map['stops'] as List<dynamic>?)?.cast<String>(),
+      schedule: map['schedule'] as Map<String, dynamic>?,
     );
+  }
+
+  String getDisplayName(bool isSinhala) {
+    if (isSinhala && fromSi != null && toSi != null) {
+      return '$fromSi → $toSi';
+    }
+    return '$from → $to';
+  }
+
+  // ✅ FIXED: Returns Map<String, double> so .entries works
+  Map<String, double> getAvailableFares() {
+    final fares = <String, double>{};
+    if (normalFare != null) {
+      fares['Normal'] = normalFare!;
+    }
+    if (expresswayFare != null) {
+      fares['Expressway'] = expresswayFare!;
+    }
+    return fares;
+  }
+
+  static BusRoute fromFirestore(Map<String, dynamic> data, String id) {
+    return BusRoute.fromMap(id, data);
   }
 
   Map<String, dynamic> toMap() {
     return {
-      'routeNumber': routeNumber,
-      'routeName': routeName,
-      'type': type,
-      'operator': operator_,
-      'totalDistance': totalDistance,
-      'stops': stops.map((s) => s.toMap()).toList(),
-      'isActive': isActive,
+      'route_number': routeNumber,
+      'from': from,
+      'to': to,
+      'from_si': fromSi,
+      'to_si': toSi,
+      'normal_fare': normalFare,
+      'expressway_fare': expresswayFare,
+      'stops': stops,
+      'schedule': schedule,
     };
-  }
-
-  // start එකත් end එකත් අතර distance ගන්න
-  double getDistanceBetweenStops(String startStop, String endStop) {
-    double startDist = 0;
-    double endDist = 0;
-    for (var stop in stops) {
-      if (stop.name.toLowerCase() == startStop.toLowerCase() ||
-          stop.sinhala == startStop) {
-        startDist = stop.distanceFromStart;
-      }
-      if (stop.name.toLowerCase() == endStop.toLowerCase() ||
-          stop.sinhala == endStop) {
-        endDist = stop.distanceFromStart;
-      }
-    }
-    return (endDist - startDist).abs();
-  }
-
-  // Route එකේ particular stop එකක් තියෙනවද check කරන එක
-  bool hasStop(String stopName) {
-    return stops.any((s) =>
-        s.name.toLowerCase().contains(stopName.toLowerCase()) ||
-        s.sinhala.contains(stopName));
-  }
-
-  String get typeDisplay {
-    switch (type) {
-      case 'normal':
-        return '🚌 සාමාන්‍ය';
-      case 'semi_luxury':
-        return '🚍 අර්ධ සුපිරි';
-      case 'luxury':
-        return '🚎 සුපිරි';
-      case 'expressway':
-        return '🚐 අධිවේගී';
-      default:
-        return '🚌 සාමාන්‍ය';
-    }
   }
 }

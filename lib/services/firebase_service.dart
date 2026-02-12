@@ -1,593 +1,758 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import '../models/bus_route.dart';
-import '../models/fare_rate.dart';
-import '../models/schedule.dart';
-import '../models/emergency_contact.dart';
+import '../models/bus_stop.dart';
+import '../models/timetable.dart';
 
 class FirebaseService {
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final _db = FirebaseFirestore.instance;
 
-  // ========== ROUTES ==========
+  // ============================
+  // 🚌 ROUTES
+  // ============================
 
-  // සියලුම routes ගන්න
+  /// Get ALL routes
   Future<List<BusRoute>> getAllRoutes() async {
-    final snapshot =
-        await _db.collection('routes').where('isActive', isEqualTo: true).get();
-    return snapshot.docs.map((doc) => BusRoute.fromFirestore(doc)).toList();
+    try {
+      final snapshot =
+          await _db.collection('routes').orderBy('route_number').get();
+
+      // ✅ FIX: Explicit type in .map to avoid List<dynamic>
+      return snapshot.docs.map<BusRoute>((doc) {
+        return BusRoute.fromFirestore(doc.data(), doc.id);
+      }).toList();
+    } catch (e) {
+      debugPrint('Error getting all routes: $e');
+      return [];
+    }
   }
 
-  // Start සහ End stops දුන්නම matching routes හොයන එක
-  Future<List<BusRoute>> searchRoutes(String startStop, String endStop) async {
-    final allRoutes = await getAllRoutes();
-    return allRoutes.where((route) {
-      bool hasStart = route.hasStop(startStop);
-      bool hasEnd = route.hasStop(endStop);
-      if (hasStart && hasEnd) {
-        // start stop එක end stop එකට කලින් ආවද check කරන්න
-        int startIdx = route.stops.indexWhere((s) =>
-            s.name.toLowerCase().contains(startStop.toLowerCase()) ||
-            s.sinhala.contains(startStop));
-        int endIdx = route.stops.indexWhere((s) =>
-            s.name.toLowerCase().contains(endStop.toLowerCase()) ||
-            s.sinhala.contains(endStop));
-        return startIdx < endIdx;
+  /// Get popular routes (for Home Screen)
+  Future<List<BusRoute>> getPopularRoutes({required int limit}) async {
+    try {
+      final querySnapshot = await _db
+          .collection('routes')
+          .where('is_popular', isEqualTo: true)
+          .limit(10)
+          .get();
+
+      return querySnapshot.docs.map<BusRoute>((doc) {
+        return BusRoute.fromFirestore(doc.data(), doc.id);
+      }).toList();
+    } catch (e) {
+      debugPrint('Error getting popular routes: $e');
+      return [];
+    }
+  }
+
+  /// Search routes by query (route number, from, to)
+  Future<List<BusRoute>> searchRoutes(String query) async {
+    try {
+      final q = query.trim().toUpperCase();
+      final results = <BusRoute>[];
+
+      // Search by route number
+      final byNumber = await _db
+          .collection('routes')
+          .where('route_number', isGreaterThanOrEqualTo: q)
+          .where('route_number', isLessThanOrEqualTo: '$q\uf8ff')
+          .limit(20)
+          .get();
+
+      for (final doc in byNumber.docs) {
+        results.add(BusRoute.fromFirestore(doc.data(), doc.id));
       }
-      return false;
-    }).toList();
+
+      // Search by city name
+      final qLower = query.trim().toLowerCase();
+
+      final byFrom = await _db
+          .collection('routes')
+          .where('from_lower', isGreaterThanOrEqualTo: qLower)
+          .where('from_lower', isLessThanOrEqualTo: '$qLower\uf8ff')
+          .limit(15)
+          .get();
+
+      for (final doc in byFrom.docs) {
+        final route = BusRoute.fromFirestore(doc.data(), doc.id);
+        if (!results.any((r) => r.id == route.id)) {
+          results.add(route);
+        }
+      }
+
+      final byTo = await _db
+          .collection('routes')
+          .where('to_lower', isGreaterThanOrEqualTo: qLower)
+          .where('to_lower', isLessThanOrEqualTo: '$qLower\uf8ff')
+          .limit(15)
+          .get();
+
+      for (final doc in byTo.docs) {
+        final route = BusRoute.fromFirestore(doc.data(), doc.id);
+        if (!results.any((r) => r.id == route.id)) {
+          results.add(route);
+        }
+      }
+
+      return results;
+    } catch (e) {
+      debugPrint('Error searching routes: $e');
+      return [];
+    }
   }
 
-  // Interchange routes හොයන එක - direct route නැත්නම්
-  Future<List<Map<String, dynamic>>> findInterchangeRoutes(
-      String startStop, String endStop) async {
-    final allRoutes = await getAllRoutes();
-    List<Map<String, dynamic>> interchangeOptions = [];
+  // ✅ FIX: Add searchByRouteNumber for fare_calculator
+  Future<List<BusRoute>> searchByRouteNumber(String routeNumber) async {
+    try {
+      final q = routeNumber.trim().toUpperCase();
 
-    // Start stop තියෙන routes
-    final startRoutes = allRoutes.where((r) => r.hasStop(startStop)).toList();
-    // End stop තියෙන routes
-    final endRoutes = allRoutes.where((r) => r.hasStop(endStop)).toList();
+      final snapshot = await _db
+          .collection('routes')
+          .where('route_number', isEqualTo: q)
+          .get();
 
-    for (var sRoute in startRoutes) {
-      for (var eRoute in endRoutes) {
-        if (sRoute.id == eRoute.id) continue;
+      // If exact match not found, try prefix match
+      if (snapshot.docs.isEmpty) {
+        final prefixSnapshot = await _db
+            .collection('routes')
+            .where('route_number', isGreaterThanOrEqualTo: q)
+            .where('route_number', isLessThanOrEqualTo: '$q\uf8ff')
+            .limit(20)
+            .get();
 
-        // Common stops (interchange points) හොයන එක
-        for (var sStop in sRoute.stops) {
-          for (var eStop in eRoute.stops) {
-            if (sStop.name == eStop.name) {
-              // start route එකේ order check
-              int startOrderInFirstRoute = sRoute.stops.indexWhere((s) =>
-                  s.name.toLowerCase().contains(startStop.toLowerCase()));
-              int interchangeOrderInFirstRoute =
-                  sRoute.stops.indexWhere((s) => s.name == sStop.name);
-              int interchangeOrderInSecondRoute =
-                  eRoute.stops.indexWhere((s) => s.name == sStop.name);
-              int endOrderInSecondRoute = eRoute.stops.indexWhere(
-                  (s) => s.name.toLowerCase().contains(endStop.toLowerCase()));
+        return prefixSnapshot.docs.map<BusRoute>((doc) {
+          return BusRoute.fromFirestore(doc.data(), doc.id);
+        }).toList();
+      }
 
-              if (startOrderInFirstRoute < interchangeOrderInFirstRoute &&
-                  interchangeOrderInSecondRoute < endOrderInSecondRoute) {
-                interchangeOptions.add({
-                  'firstRoute': sRoute,
-                  'secondRoute': eRoute,
-                  'interchangeStop': sStop.name,
-                  'interchangeStopSinhala': sStop.sinhala,
-                });
-              }
-            }
+      return snapshot.docs.map<BusRoute>((doc) {
+        return BusRoute.fromFirestore(doc.data(), doc.id);
+      }).toList();
+    } catch (e) {
+      debugPrint('Error searching by route number: $e');
+      return [];
+    }
+  }
+
+  /// Search fare by from city & to city
+  Future<List<BusRoute>> searchFare(String from, String to) async {
+    try {
+      final fromLower = from.trim().toLowerCase();
+      final toLower = to.trim().toLowerCase();
+      final results = <BusRoute>[];
+
+      // Exact match
+      final exact = await _db
+          .collection('routes')
+          .where('from_lower', isEqualTo: fromLower)
+          .where('to_lower', isEqualTo: toLower)
+          .get();
+
+      for (final doc in exact.docs) {
+        results.add(BusRoute.fromFirestore(doc.data(), doc.id));
+      }
+
+      // Reverse match
+      if (results.isEmpty) {
+        final reverse = await _db
+            .collection('routes')
+            .where('from_lower', isEqualTo: toLower)
+            .where('to_lower', isEqualTo: fromLower)
+            .get();
+
+        for (final doc in reverse.docs) {
+          results.add(BusRoute.fromFirestore(doc.data(), doc.id));
+        }
+      }
+
+      // Partial match
+      if (results.isEmpty) {
+        final partial = await _db
+            .collection('routes')
+            .where('from_lower', isGreaterThanOrEqualTo: fromLower)
+            .where('from_lower', isLessThanOrEqualTo: '$fromLower\uf8ff')
+            .limit(30)
+            .get();
+
+        for (final doc in partial.docs) {
+          final data = doc.data();
+          final toVal = (data['to'] as String? ?? '').toLowerCase();
+          final toSiVal = data['to_si'] as String? ?? '';
+          if (toVal.contains(toLower) || toSiVal.contains(to.trim())) {
+            results.add(BusRoute.fromFirestore(data, doc.id));
           }
         }
       }
+
+      return results;
+    } catch (e) {
+      debugPrint('Error searching fare: $e');
+      return [];
     }
-    return interchangeOptions;
   }
 
-  // ========== FARE RATES ==========
+  // ✅ FIX: Add findInterchangeRoutes for route_provider
+  /// Find routes that connect two cities via an interchange point
+  Future<List<Map<String, dynamic>>> findInterchangeRoutes(
+    String from,
+    String to,
+  ) async {
+    try {
+      final fromLower = from.trim().toLowerCase();
+      final toLower = to.trim().toLowerCase();
+      final interchangeResults = <Map<String, dynamic>>[];
 
-  Future<List<FareRate>> getFareRates() async {
-    final snapshot = await _db
-        .collection('fare_rates')
-        .where('isActive', isEqualTo: true)
-        .get();
-    return snapshot.docs.map((doc) => FareRate.fromFirestore(doc)).toList();
-  }
+      // Common interchange cities in Sri Lanka
+      final interchangeCities = [
+        'colombo',
+        'kandy',
+        'kurunegala',
+        'galle',
+        'matara',
+        'anuradhapura',
+        'dambulla',
+        'kaduwela',
+        'pettah',
+        'ratnapura',
+        'badulla',
+        'negombo',
+        'chilaw',
+        'hambantota',
+        'trincomalee',
+        'batticaloa',
+        'jaffna',
+        'kalmunai',
+        'ampara',
+        'polonnaruwa',
+        'maharagama',
+        'kottawa',
+      ];
 
-  Future<FareRate?> getFareRateByType(String type) async {
-    final snapshot = await _db
-        .collection('fare_rates')
-        .where('type', isEqualTo: type)
-        .where('isActive', isEqualTo: true)
-        .limit(1)
-        .get();
-    if (snapshot.docs.isEmpty) return null;
-    return FareRate.fromFirestore(snapshot.docs.first);
-  }
+      for (final city in interchangeCities) {
+        // Skip if interchange city is same as origin/destination
+        if (city == fromLower || city == toLower) continue;
 
-  // ========== SCHEDULES ==========
+        // Find route: FROM → interchange city
+        final leg1Results = await _db
+            .collection('routes')
+            .where('from_lower', isEqualTo: fromLower)
+            .where('to_lower', isEqualTo: city)
+            .limit(3)
+            .get();
 
-  Future<List<BusSchedule>> getSchedulesForRoute(String routeNumber) async {
-    final snapshot = await _db
-        .collection('schedules')
-        .where('routeNumber', isEqualTo: routeNumber)
-        .orderBy('departureTime')
-        .get();
-    return snapshot.docs.map((doc) => BusSchedule.fromFirestore(doc)).toList();
-  }
+        // Also check reverse direction for leg 1
+        QuerySnapshot<Map<String, dynamic>>? leg1Reverse;
+        if (leg1Results.docs.isEmpty) {
+          leg1Reverse = await _db
+              .collection('routes')
+              .where('from_lower', isEqualTo: city)
+              .where('to_lower', isEqualTo: fromLower)
+              .limit(3)
+              .get();
+        }
 
-  // ========== EMERGENCY ==========
+        final leg1Docs = leg1Results.docs.isNotEmpty
+            ? leg1Results.docs
+            : (leg1Reverse?.docs ?? []);
 
-  Future<List<EmergencyContact>> getEmergencyContacts() async {
-    final snapshot = await _db.collection('emergency_contacts').get();
-    return snapshot.docs
-        .map((doc) => EmergencyContact.fromFirestore(doc))
-        .toList();
-  }
+        if (leg1Docs.isEmpty) continue;
 
-  // ========== SAMPLE DATA SEEDER ==========
-  // මුලින්ම app එක run කරනකොට sample data add කරන්න මේක call කරන්න
-  Future<void> seedSampleData() async {
-    // Check if data already exists
-    final existingRoutes = await _db.collection('routes').limit(1).get();
-    if (existingRoutes.docs.isNotEmpty) return;
+        // Find route: interchange city → TO
+        final leg2Results = await _db
+            .collection('routes')
+            .where('from_lower', isEqualTo: city)
+            .where('to_lower', isEqualTo: toLower)
+            .limit(3)
+            .get();
 
-    // Sample Routes
-    final routes = [
-      {
-        'routeNumber': '1',
-        'routeName': 'Colombo Fort - Kandy',
-        'type': 'normal',
-        'operator': 'SLTB',
-        'totalDistance': 116.0,
-        'isActive': true,
-        'stops': [
-          {
-            'name': 'Colombo Fort',
-            'sinhala': 'කොළඹ කොටුව',
-            'lat': 6.9344,
-            'lng': 79.8428,
-            'distanceFromStart': 0.0,
-            'order': 0
-          },
-          {
-            'name': 'Kadawatha',
-            'sinhala': 'කඩවත',
-            'lat': 7.0012,
-            'lng': 79.9528,
-            'distanceFromStart': 15.0,
-            'order': 1
-          },
-          {
-            'name': 'Nittambuwa',
-            'sinhala': 'නිට්ටඹුව',
-            'lat': 7.0833,
-            'lng': 80.0833,
-            'distanceFromStart': 28.0,
-            'order': 2
-          },
-          {
-            'name': 'Warakapola',
-            'sinhala': 'වරකාපොල',
-            'lat': 7.2333,
-            'lng': 80.2000,
-            'distanceFromStart': 48.0,
-            'order': 3
-          },
-          {
-            'name': 'Kegalle',
-            'sinhala': 'කෑගල්ල',
-            'lat': 7.2523,
-            'lng': 80.3466,
-            'distanceFromStart': 65.0,
-            'order': 4
-          },
-          {
-            'name': 'Mawanella',
-            'sinhala': 'මාවනැල්ල',
-            'lat': 7.2553,
-            'lng': 80.4526,
-            'distanceFromStart': 78.0,
-            'order': 5
-          },
-          {
-            'name': 'Kadugannawa',
-            'sinhala': 'කඩුගන්නාව',
-            'lat': 7.2548,
-            'lng': 80.5245,
-            'distanceFromStart': 92.0,
-            'order': 6
-          },
-          {
-            'name': 'Peradeniya',
-            'sinhala': 'පේරාදෙණිය',
-            'lat': 7.2710,
-            'lng': 80.5940,
-            'distanceFromStart': 104.0,
-            'order': 7
-          },
-          {
-            'name': 'Kandy',
-            'sinhala': 'මහනුවර',
-            'lat': 7.2906,
-            'lng': 80.6337,
-            'distanceFromStart': 116.0,
-            'order': 8
-          },
-        ],
-      },
-      {
-        'routeNumber': '2',
-        'routeName': 'Colombo Fort - Galle',
-        'type': 'normal',
-        'operator': 'SLTB',
-        'totalDistance': 126.0,
-        'isActive': true,
-        'stops': [
-          {
-            'name': 'Colombo Fort',
-            'sinhala': 'කොළඹ කොටුව',
-            'lat': 6.9344,
-            'lng': 79.8428,
-            'distanceFromStart': 0.0,
-            'order': 0
-          },
-          {
-            'name': 'Moratuwa',
-            'sinhala': 'මොරටුව',
-            'lat': 6.7731,
-            'lng': 79.8821,
-            'distanceFromStart': 18.0,
-            'order': 1
-          },
-          {
-            'name': 'Panadura',
-            'sinhala': 'පානදුර',
-            'lat': 6.7139,
-            'lng': 79.9046,
-            'distanceFromStart': 25.0,
-            'order': 2
-          },
-          {
-            'name': 'Kalutara',
-            'sinhala': 'කළුතර',
-            'lat': 6.5854,
-            'lng': 79.9607,
-            'distanceFromStart': 40.0,
-            'order': 3
-          },
-          {
-            'name': 'Aluthgama',
-            'sinhala': 'අළුත්ගම',
-            'lat': 6.4306,
-            'lng': 80.0026,
-            'distanceFromStart': 58.0,
-            'order': 4
-          },
-          {
-            'name': 'Ambalangoda',
-            'sinhala': 'අම්බලන්ගොඩ',
-            'lat': 6.2364,
-            'lng': 80.0535,
-            'distanceFromStart': 82.0,
-            'order': 5
-          },
-          {
-            'name': 'Hikkaduwa',
-            'sinhala': 'හික්කඩුව',
-            'lat': 6.1395,
-            'lng': 80.1010,
-            'distanceFromStart': 98.0,
-            'order': 6
-          },
-          {
-            'name': 'Galle',
-            'sinhala': 'ගාල්ල',
-            'lat': 6.0535,
-            'lng': 80.2210,
-            'distanceFromStart': 126.0,
-            'order': 7
-          },
-        ],
-      },
-      {
-        'routeNumber': '32',
-        'routeName': 'Kandy - Nuwara Eliya',
-        'type': 'normal',
-        'operator': 'SLTB',
-        'totalDistance': 80.0,
-        'isActive': true,
-        'stops': [
-          {
-            'name': 'Kandy',
-            'sinhala': 'මහනුවර',
-            'lat': 7.2906,
-            'lng': 80.6337,
-            'distanceFromStart': 0.0,
-            'order': 0
-          },
-          {
-            'name': 'Peradeniya',
-            'sinhala': 'පේරාදෙණිය',
-            'lat': 7.2710,
-            'lng': 80.5940,
-            'distanceFromStart': 6.0,
-            'order': 1
-          },
-          {
-            'name': 'Gampola',
-            'sinhala': 'ගම්පොල',
-            'lat': 7.1644,
-            'lng': 80.5767,
-            'distanceFromStart': 20.0,
-            'order': 2
-          },
-          {
-            'name': 'Nawalapitiya',
-            'sinhala': 'නාවලපිටිය',
-            'lat': 7.0494,
-            'lng': 80.5350,
-            'distanceFromStart': 35.0,
-            'order': 3
-          },
-          {
-            'name': 'Ginigathena',
-            'sinhala': 'ගිනිගත්හේන',
-            'lat': 7.0000,
-            'lng': 80.4833,
-            'distanceFromStart': 45.0,
-            'order': 4
-          },
-          {
-            'name': 'Hatton',
-            'sinhala': 'හැටන්',
-            'lat': 6.8916,
-            'lng': 80.5966,
-            'distanceFromStart': 55.0,
-            'order': 5
-          },
-          {
-            'name': 'Nanu Oya',
-            'sinhala': 'නානු ඔය',
-            'lat': 6.9364,
-            'lng': 80.7522,
-            'distanceFromStart': 72.0,
-            'order': 6
-          },
-          {
-            'name': 'Nuwara Eliya',
-            'sinhala': 'නුවරඑළිය',
-            'lat': 6.9497,
-            'lng': 80.7891,
-            'distanceFromStart': 80.0,
-            'order': 7
-          },
-        ],
-      },
-      {
-        'routeNumber': 'E01',
-        'routeName': 'Colombo - Kandy (Expressway)',
-        'type': 'expressway',
-        'operator': 'SLTB',
-        'totalDistance': 90.0,
-        'isActive': true,
-        'stops': [
-          {
-            'name': 'Colombo Fort',
-            'sinhala': 'කොළඹ කොටුව',
-            'lat': 6.9344,
-            'lng': 79.8428,
-            'distanceFromStart': 0.0,
-            'order': 0
-          },
-          {
-            'name': 'Kadawatha',
-            'sinhala': 'කඩවත',
-            'lat': 7.0012,
-            'lng': 79.9528,
-            'distanceFromStart': 15.0,
-            'order': 1
-          },
-          {
-            'name': 'Kandy',
-            'sinhala': 'මහනුවර',
-            'lat': 7.2906,
-            'lng': 80.6337,
-            'distanceFromStart': 90.0,
-            'order': 2
-          },
-        ],
-      },
-    ];
+        // Also check reverse for leg 2
+        QuerySnapshot<Map<String, dynamic>>? leg2Reverse;
+        if (leg2Results.docs.isEmpty) {
+          leg2Reverse = await _db
+              .collection('routes')
+              .where('from_lower', isEqualTo: toLower)
+              .where('to_lower', isEqualTo: city)
+              .limit(3)
+              .get();
+        }
 
-    for (var route in routes) {
-      await _db.collection('routes').add(route);
+        final leg2Docs = leg2Results.docs.isNotEmpty
+            ? leg2Results.docs
+            : (leg2Reverse?.docs ?? []);
+
+        if (leg2Docs.isEmpty) continue;
+
+        // Found a valid interchange!
+        final leg1Route = BusRoute.fromFirestore(
+          leg1Docs.first.data(),
+          leg1Docs.first.id,
+        );
+        final leg2Route = BusRoute.fromFirestore(
+          leg2Docs.first.data(),
+          leg2Docs.first.id,
+        );
+
+        // Calculate combined fare
+        final combinedNormalFare =
+            (leg1Route.normalFare ?? 0) + (leg2Route.normalFare ?? 0);
+
+        interchangeResults.add({
+          'interchange_city': city[0].toUpperCase() + city.substring(1),
+          'leg1': leg1Route,
+          'leg2': leg2Route,
+          'combined_normal_fare': combinedNormalFare,
+        });
+
+        // Limit to 5 interchange options
+        if (interchangeResults.length >= 5) break;
+      }
+
+      // Sort by combined fare (cheapest first)
+      interchangeResults.sort((a, b) => (a['combined_normal_fare'] as double)
+          .compareTo(b['combined_normal_fare'] as double));
+
+      return interchangeResults;
+    } catch (e) {
+      debugPrint('Error finding interchange routes: $e');
+      return [];
     }
+  }
 
-    // Fare Rates
-    final fares = [
-      {
-        'type': 'normal',
-        'baseFare': 40.0,
-        'perKmRate': 2.50,
-        'effectiveDate': Timestamp.now(),
-        'isActive': true
-      },
-      {
-        'type': 'semi_luxury',
-        'baseFare': 60.0,
-        'perKmRate': 3.80,
-        'effectiveDate': Timestamp.now(),
-        'isActive': true
-      },
-      {
-        'type': 'luxury',
-        'baseFare': 80.0,
-        'perKmRate': 5.50,
-        'effectiveDate': Timestamp.now(),
-        'isActive': true
-      },
-      {
-        'type': 'expressway',
-        'baseFare': 100.0,
-        'perKmRate': 7.00,
-        'effectiveDate': Timestamp.now(),
-        'isActive': true
-      },
-    ];
+  // ============================
+  // 📍 STOPS
+  // ============================
 
-    for (var fare in fares) {
-      await _db.collection('fare_rates').add(fare);
+  Future<List<BusStop>> getStopsWithCoords() async {
+    try {
+      final snapshot =
+          await _db.collection('stops').where('lat', isGreaterThan: 0).get();
+
+      return snapshot.docs.map<BusStop>((doc) {
+        return BusStop.fromMap(doc.id, doc.data());
+      }).toList();
+    } catch (e) {
+      debugPrint('Error getting stops: $e');
+      return [];
     }
+  }
 
-    // Schedules
-    final schedules = [
-      {
-        'routeId': '',
-        'routeNumber': '1',
-        'departureTime': '05:30',
-        'arrivalTime': '09:00',
-        'departureStop': 'Colombo Fort',
-        'arrivalStop': 'Kandy',
-        'frequency': 'Every 30 mins',
-        'daysOfWeek': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-        'type': 'normal'
-      },
-      {
-        'routeId': '',
-        'routeNumber': '1',
-        'departureTime': '06:00',
-        'arrivalTime': '09:30',
-        'departureStop': 'Colombo Fort',
-        'arrivalStop': 'Kandy',
-        'frequency': 'Every 30 mins',
-        'daysOfWeek': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-        'type': 'normal'
-      },
-      {
-        'routeId': '',
-        'routeNumber': '2',
-        'departureTime': '05:00',
-        'arrivalTime': '08:30',
-        'departureStop': 'Colombo Fort',
-        'arrivalStop': 'Galle',
-        'frequency': 'Every 20 mins',
-        'daysOfWeek': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-        'type': 'normal'
-      },
-      {
-        'routeId': '',
-        'routeNumber': '32',
-        'departureTime': '06:30',
-        'arrivalTime': '09:00',
-        'departureStop': 'Kandy',
-        'arrivalStop': 'Nuwara Eliya',
-        'frequency': 'Every 45 mins',
-        'daysOfWeek': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-        'type': 'normal'
-      },
-    ];
+  Future<List<BusStop>> getAllStops() async {
+    try {
+      final snapshot = await _db.collection('stops').orderBy('name').get();
 
-    for (var schedule in schedules) {
-      await _db.collection('schedules').add(schedule);
+      return snapshot.docs.map<BusStop>((doc) {
+        return BusStop.fromMap(doc.id, doc.data());
+      }).toList();
+    } catch (e) {
+      debugPrint('Error getting all stops: $e');
+      return [];
     }
+  }
 
-    // Emergency Contacts
-    final contacts = [
+  // ============================
+  // 📅 TIMETABLES
+  // ============================
+
+  Future<List<Timetable>> getAllTimetables() async {
+    try {
+      final snapshot =
+          await _db.collection('timetables').orderBy('title').get();
+
+      return snapshot.docs.map<Timetable>((doc) {
+        return Timetable.fromMap(doc.id, doc.data());
+      }).toList();
+    } catch (e) {
+      debugPrint('Error getting timetables: $e');
+      return [];
+    }
+  }
+
+  Future<List<TimetableTrip>> getTimetableTrips(String timetableId) async {
+    try {
+      final snapshot = await _db
+          .collection('timetables')
+          .doc(timetableId)
+          .collection('trips')
+          .orderBy('order')
+          .get();
+
+      return snapshot.docs.map<TimetableTrip>((doc) {
+        return TimetableTrip.fromMap(doc.id, doc.data());
+      }).toList();
+    } catch (e) {
+      debugPrint('Error getting trips: $e');
+      return [];
+    }
+  }
+
+  // ============================
+  // 📞 EMERGENCY CONTACTS
+  // ============================
+
+  // ✅ FIX: Add getEmergencyContacts (emergency_screen uses this name)
+  Future<List<Map<String, dynamic>>> getEmergencyContacts() async {
+    return getEmergencyNumbers();
+  }
+
+  Future<List<Map<String, dynamic>>> getEmergencyNumbers() async {
+    try {
+      final snapshot =
+          await _db.collection('emergency_numbers').orderBy('order').get();
+
+      if (snapshot.docs.isEmpty) {
+        return _defaultEmergencyNumbers();
+      }
+
+      return snapshot.docs.map((doc) => doc.data()).toList();
+    } catch (e) {
+      debugPrint('Error getting emergency numbers: $e');
+      return _defaultEmergencyNumbers();
+    }
+  }
+
+  List<Map<String, dynamic>> _defaultEmergencyNumbers() {
+    return [
       {
         'name': 'Police Emergency',
-        'nameSinhala': 'පොලිස් හදිසි ඇමතුම',
+        'name_si': 'පොලිස් හදිසි ඇමතුම්',
         'number': '119',
-        'category': 'police',
-        'icon': 'police'
+        'icon': 'police',
+        'order': 1,
       },
       {
-        'name': 'Ambulance',
-        'nameSinhala': 'ගිලන්රථ',
-        'number': '1990',
-        'category': 'medical',
-        'icon': 'medical'
-      },
-      {
-        'name': 'NTC Hotline',
-        'nameSinhala': 'NTC දුරකථන අංකය',
-        'number': '1955',
-        'category': 'transport',
-        'icon': 'bus'
-      },
-      {
-        'name': 'Fire Brigade',
-        'nameSinhala': 'ගිනි නිවීම',
+        'name': 'Ambulance / Fire',
+        'name_si': 'ගිලන් රථ / ගිනි නිවීම',
         'number': '110',
-        'category': 'fire',
-        'icon': 'fire'
+        'icon': 'ambulance',
+        'order': 2,
       },
       {
-        'name': 'Accident Service',
-        'nameSinhala': 'අනතුරු සේවය',
+        'name': 'Accident Service (Colombo)',
+        'name_si': 'අනතුරු සේවය (කොළඹ)',
         'number': '011-2691111',
-        'category': 'medical',
-        'icon': 'medical'
+        'icon': 'hospital',
+        'order': 3,
       },
       {
-        'name': 'Women Helpline',
-        'nameSinhala': 'කාන්තා උපකාර',
-        'number': '1938',
-        'category': 'helpline',
-        'icon': 'helpline'
+        'name': 'NTC Bus Complaints',
+        'name_si': 'NTC බස් පැමිණිලි',
+        'number': '1955',
+        'icon': 'bus',
+        'order': 4,
+      },
+      {
+        'name': 'SLTB Information',
+        'name_si': 'SLTB තොරතුරු',
+        'number': '011-2581120',
+        'icon': 'info',
+        'order': 5,
+      },
+      {
+        'name': 'Tourist Police',
+        'name_si': 'සංචාරක පොලිසිය',
+        'number': '011-2421052',
+        'icon': 'police',
+        'order': 6,
       },
     ];
+  }
 
-    for (var contact in contacts) {
-      await _db.collection('emergency_contacts').add(contact);
-    }
+  // ============================
+  // 🌱 SEED SAMPLE DATA
+  // ============================
 
-    // Stops Index
-    final stopsIndex = [
-      {
-        'name': 'Colombo Fort',
-        'sinhala': 'කොළඹ කොටුව',
-        'lat': 6.9344,
-        'lng': 79.8428,
-        'routeNumbers': ['1', '2', 'E01']
-      },
-      {
-        'name': 'Kadawatha',
-        'sinhala': 'කඩවත',
-        'lat': 7.0012,
-        'lng': 79.9528,
-        'routeNumbers': ['1', 'E01']
-      },
-      {
-        'name': 'Kandy',
-        'sinhala': 'මහනුවර',
-        'lat': 7.2906,
-        'lng': 80.6337,
-        'routeNumbers': ['1', '32', 'E01']
-      },
-      {
-        'name': 'Peradeniya',
-        'sinhala': 'පේරාදෙණිය',
-        'lat': 7.2710,
-        'lng': 80.5940,
-        'routeNumbers': ['1', '32']
-      },
-      {
-        'name': 'Galle',
-        'sinhala': 'ගාල්ල',
-        'lat': 6.0535,
-        'lng': 80.2210,
-        'routeNumbers': ['2']
-      },
-      {
-        'name': 'Nuwara Eliya',
-        'sinhala': 'නුවරඑළිය',
-        'lat': 6.9497,
-        'lng': 80.7891,
-        'routeNumbers': ['32']
-      },
-    ];
+  Future<void> seedSampleData() async {
+    try {
+      final routeCheck = await _db.collection('routes').limit(1).get();
+      if (routeCheck.docs.isNotEmpty) {
+        debugPrint('✅ Data already exists, skipping seed');
+        return;
+      }
 
-    for (var stop in stopsIndex) {
-      await _db.collection('stops_index').add(stop);
+      debugPrint('🌱 Seeding sample data...');
+
+      final sampleRoutes = [
+        {
+          'route_number': '1',
+          'from': 'Colombo',
+          'to': 'Kandy',
+          'from_si': 'කොළඹ',
+          'to_si': 'මහනුවර',
+          'from_lower': 'colombo',
+          'to_lower': 'kandy',
+          'normal_fare': 390.0,
+          'semi_luxury_fare': 550.0,
+          'ac_fare': 750.0,
+          'super_luxury_fare': null,
+          'expressway_fare': null,
+        },
+        {
+          'route_number': '2',
+          'from': 'Colombo',
+          'to': 'Galle',
+          'from_si': 'කොළඹ',
+          'to_si': 'ගාල්ල',
+          'from_lower': 'colombo',
+          'to_lower': 'galle',
+          'normal_fare': 420.0,
+          'semi_luxury_fare': 600.0,
+          'ac_fare': 800.0,
+          'super_luxury_fare': null,
+          'expressway_fare': 850.0,
+        },
+        {
+          'route_number': '4',
+          'from': 'Colombo',
+          'to': 'Jaffna',
+          'from_si': 'කොළඹ',
+          'to_si': 'යාපනය',
+          'from_lower': 'colombo',
+          'to_lower': 'jaffna',
+          'normal_fare': 1200.0,
+          'semi_luxury_fare': 1600.0,
+          'ac_fare': 2200.0,
+          'super_luxury_fare': 2500.0,
+          'expressway_fare': null,
+        },
+        {
+          'route_number': '15',
+          'from': 'Colombo',
+          'to': 'Kurunegala',
+          'from_si': 'කොළඹ',
+          'to_si': 'කුරුණෑගල',
+          'from_lower': 'colombo',
+          'to_lower': 'kurunegala',
+          'normal_fare': 320.0,
+          'semi_luxury_fare': 450.0,
+          'ac_fare': 600.0,
+          'super_luxury_fare': null,
+          'expressway_fare': null,
+        },
+        {
+          'route_number': '48',
+          'from': 'Colombo',
+          'to': 'Matara',
+          'from_si': 'කොළඹ',
+          'to_si': 'මාතර',
+          'from_lower': 'colombo',
+          'to_lower': 'matara',
+          'normal_fare': 520.0,
+          'semi_luxury_fare': 720.0,
+          'ac_fare': 1000.0,
+          'super_luxury_fare': null,
+          'expressway_fare': 1050.0,
+        },
+        {
+          'route_number': '99',
+          'from': 'Kandy',
+          'to': 'Nuwara Eliya',
+          'from_si': 'මහනුවර',
+          'to_si': 'නුවරඑළිය',
+          'from_lower': 'kandy',
+          'to_lower': 'nuwara eliya',
+          'normal_fare': 270.0,
+          'semi_luxury_fare': 380.0,
+          'ac_fare': 500.0,
+          'super_luxury_fare': null,
+          'expressway_fare': null,
+        },
+        {
+          'route_number': '57',
+          'from': 'Kurunegala',
+          'to': 'Jaffna',
+          'from_si': 'කුරුණෑගල',
+          'to_si': 'යාපනය',
+          'from_lower': 'kurunegala',
+          'to_lower': 'jaffna',
+          'normal_fare': 900.0,
+          'semi_luxury_fare': 1200.0,
+          'ac_fare': 1600.0,
+          'super_luxury_fare': null,
+          'expressway_fare': null,
+        },
+        {
+          'route_number': '32/1',
+          'from': 'Kandy',
+          'to': 'Matara',
+          'from_si': 'මහනුවර',
+          'to_si': 'මාතර',
+          'from_lower': 'kandy',
+          'to_lower': 'matara',
+          'normal_fare': 680.0,
+          'semi_luxury_fare': 900.0,
+          'ac_fare': 1200.0,
+          'super_luxury_fare': null,
+          'expressway_fare': null,
+        },
+      ];
+
+      final batch = _db.batch();
+
+      for (final route in sampleRoutes) {
+        batch.set(_db.collection('routes').doc(), route);
+      }
+
+      final sampleStops = [
+        {
+          'name': 'Colombo Fort',
+          'name_si': 'කොළඹ කොටුව',
+          'lat': 6.9344,
+          'lng': 79.8428
+        },
+        {'name': 'Kandy', 'name_si': 'මහනුවර', 'lat': 7.2906, 'lng': 80.6337},
+        {'name': 'Galle', 'name_si': 'ගාල්ල', 'lat': 6.0535, 'lng': 80.2210},
+        {'name': 'Matara', 'name_si': 'මාතර', 'lat': 5.9485, 'lng': 80.5353},
+        {'name': 'Jaffna', 'name_si': 'යාපනය', 'lat': 9.6615, 'lng': 80.0255},
+        {
+          'name': 'Kurunegala',
+          'name_si': 'කුරුණෑගල',
+          'lat': 7.4863,
+          'lng': 80.3647
+        },
+        {
+          'name': 'Nuwara Eliya',
+          'name_si': 'නුවරඑළිය',
+          'lat': 6.9497,
+          'lng': 80.7891
+        },
+        {
+          'name': 'Anuradhapura',
+          'name_si': 'අනුරාධපුරය',
+          'lat': 8.3114,
+          'lng': 80.4037
+        },
+        {'name': 'Negombo', 'name_si': 'මීගමුව', 'lat': 7.2008, 'lng': 79.8737},
+        {
+          'name': 'Ratnapura',
+          'name_si': 'රත්නපුර',
+          'lat': 6.6828,
+          'lng': 80.3992
+        },
+        {'name': 'Badulla', 'name_si': 'බදුල්ල', 'lat': 6.9934, 'lng': 81.0550},
+        {
+          'name': 'Hambantota',
+          'name_si': 'හම්බන්තොට',
+          'lat': 6.1429,
+          'lng': 81.1212
+        },
+        {
+          'name': 'Kaduwela',
+          'name_si': 'කඩුවෙල',
+          'lat': 6.9361,
+          'lng': 79.9827
+        },
+        {
+          'name': 'Maharagama',
+          'name_si': 'මහරගම',
+          'lat': 6.8468,
+          'lng': 79.9260
+        },
+        {
+          'name': 'Kottawa',
+          'name_si': 'කොට්ටාව',
+          'lat': 6.8415,
+          'lng': 80.0596
+        },
+      ];
+
+      for (final stop in sampleStops) {
+        batch.set(_db.collection('stops').doc(), stop);
+      }
+
+      for (final num in _defaultEmergencyNumbers()) {
+        batch.set(_db.collection('emergency_numbers').doc(), num);
+      }
+
+      // Timetable
+      final ttRef = _db.collection('timetables').doc();
+      batch.set(ttRef, {
+        'title': 'Colombo - Kandy (Route 1)',
+        'title_si': 'කොළඹ - මහනුවර (මාර්ගය 1)',
+        'distance_km': 115,
+        'travel_time_minutes': 210,
+        'fare_rs': 390.0,
+      });
+
+      await batch.commit();
+
+      // Trips (sub-collection)
+      final trips = [
+        {
+          'departure': '04:30',
+          'arrival': '08:00',
+          'operator': 'SLTB',
+          'order': 1
+        },
+        {
+          'departure': '05:00',
+          'arrival': '08:30',
+          'operator': 'PRIVATE',
+          'order': 2
+        },
+        {
+          'departure': '05:30',
+          'arrival': '09:00',
+          'operator': 'SLTB',
+          'order': 3
+        },
+        {
+          'departure': '06:00',
+          'arrival': '09:30',
+          'operator': 'PRIVATE',
+          'order': 4
+        },
+        {
+          'departure': '07:00',
+          'arrival': '10:30',
+          'operator': 'SLTB',
+          'order': 5
+        },
+        {
+          'departure': '08:00',
+          'arrival': '11:30',
+          'operator': 'PRIVATE',
+          'order': 6
+        },
+        {
+          'departure': '10:00',
+          'arrival': '13:30',
+          'operator': 'SLTB',
+          'order': 7
+        },
+        {
+          'departure': '14:00',
+          'arrival': '17:30',
+          'operator': 'PRIVATE',
+          'order': 8
+        },
+        {
+          'departure': '16:00',
+          'arrival': '19:30',
+          'operator': 'SLTB',
+          'order': 9
+        },
+        {
+          'departure': '18:00',
+          'arrival': '21:30',
+          'operator': 'PRIVATE',
+          'order': 10
+        },
+      ];
+
+      final tripBatch = _db.batch();
+      for (final trip in trips) {
+        tripBatch.set(
+          _db.collection('timetables').doc(ttRef.id).collection('trips').doc(),
+          trip,
+        );
+      }
+      await tripBatch.commit();
+
+      debugPrint('✅ Sample data seeded!');
+    } catch (e) {
+      debugPrint('❌ Error seeding: $e');
     }
   }
+
+  Future<dynamic> getRouteById(String id) async {}
 }

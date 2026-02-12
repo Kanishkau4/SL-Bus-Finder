@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../config/theme.dart';
-import '../services/fare_calculator_service.dart';
+import '../models/bus_route.dart';
+import '../services/firebase_service.dart';
 
 class FareCalculatorScreen extends StatefulWidget {
   const FareCalculatorScreen({super.key});
@@ -11,312 +12,509 @@ class FareCalculatorScreen extends StatefulWidget {
 }
 
 class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
-  double _distance = 10.0;
-  String _selectedType = 'normal';
-  double? _calculatedFare;
+  final _fromController = TextEditingController();
+  final _toController = TextEditingController();
+  final _routeNumberController = TextEditingController();
+  final _firebaseService = FirebaseService();
 
-  final Map<String, Map<String, dynamic>> _busTypes = {
-    'normal': {'label': '🚌 සාමාන්‍ය / Normal', 'color': Colors.blue},
-    'semi_luxury': {
-      'label': '🚍 අර්ධ සුපිරි / Semi Luxury',
-      'color': Colors.orange
-    },
-    'luxury': {'label': '🚎 සුපිරි / Luxury', 'color': Colors.purple},
-    'expressway': {'label': '🚐 අධිවේගී / Expressway', 'color': Colors.green},
-  };
+  List<BusRoute> _fareResults = [];
+  bool _isLoading = false;
+  bool _hasSearched = false;
+  bool _searchByRoute = false; // toggle between city/route search
 
-  void _calculate() {
+  Future<void> _searchFare() async {
+    if (_searchByRoute) {
+      if (_routeNumberController.text.trim().isEmpty) return;
+    } else {
+      if (_fromController.text.trim().isEmpty ||
+          _toController.text.trim().isEmpty) return;
+    }
+
     setState(() {
-      _calculatedFare =
-          FareCalculatorService.calculateFare(_distance, _selectedType);
+      _isLoading = true;
+      _hasSearched = true;
     });
+
+    try {
+      List<BusRoute> results;
+      if (_searchByRoute) {
+        results = await _firebaseService
+            .searchByRouteNumber(_routeNumberController.text.trim());
+      } else {
+        results = await _firebaseService.searchFare(
+          _fromController.text.trim(),
+          _toController.text.trim(),
+        );
+      }
+      setState(() => _fareResults = results);
+    } catch (e) {
+      debugPrint('Fare search error: $e');
+    } finally {
+      setState(() => _isLoading = false);
+    }
+  }
+
+  void _swapCities() {
+    final temp = _fromController.text;
+    _fromController.text = _toController.text;
+    _toController.text = temp;
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _fromController.dispose();
+    _toController.dispose();
+    _routeNumberController.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.grey.shade50,
       body: CustomScrollView(
         slivers: [
+          // ✨ Gradient Header
           SliverToBoxAdapter(
             child: Container(
               padding: EdgeInsets.only(
                 top: MediaQuery.of(context).padding.top + 16,
                 left: 24,
                 right: 24,
-                bottom: 24,
+                bottom: 28,
               ),
               decoration: const BoxDecoration(
-                gradient: AppTheme.primaryGradient,
+                gradient: LinearGradient(
+                  colors: [Color(0xFF1B5E20), Color(0xFF388E3C)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
                 borderRadius: BorderRadius.only(
                   bottomLeft: Radius.circular(32),
                   bottomRight: Radius.circular(32),
                 ),
               ),
-              child: const Column(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'ගාස්තු ගණකය 💰',
+                    'ගාස්තු ගණනය 💰',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.white.withOpacity(0.8),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'බස් ගාස්තුව සොයන්න',
                     style: TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
                     ),
                   ),
-                  SizedBox(height: 4),
-                  Text(
-                    'NTC මිල ගණන් අනුව',
-                    style: TextStyle(color: Colors.white70, fontSize: 14),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Bus Type Selection
-                  const Text(
-                    'බස් වර්ගය තෝරන්න',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _busTypes.entries.map((entry) {
-                      bool isSelected = _selectedType == entry.key;
-                      Color color = entry.value['color'] as Color;
-                      return GestureDetector(
-                        onTap: () {
-                          setState(() => _selectedType = entry.key);
-                          _calculate();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? color.withOpacity(0.15)
-                                : Colors.grey.shade100,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isSelected ? color : Colors.grey.shade200,
-                              width: isSelected ? 2 : 1,
-                            ),
-                          ),
-                          child: Text(
-                            entry.value['label'] as String,
-                            style: TextStyle(
-                              color: isSelected ? color : Colors.grey.shade600,
-                              fontWeight: isSelected
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
+                  const SizedBox(height: 20),
 
-                  const SizedBox(height: 32),
-
-                  // Distance Slider
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'දුර (km)',
-                        style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryRed.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${_distance.toStringAsFixed(1)} km',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                            color: AppTheme.primaryRed,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: AppTheme.primaryRed,
-                      inactiveTrackColor: AppTheme.primaryRed.withOpacity(0.2),
-                      thumbColor: AppTheme.primaryRed,
-                      overlayColor: AppTheme.primaryRed.withOpacity(0.1),
-                      trackHeight: 6,
+                  // Toggle: City vs Route Number
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                    child: Slider(
-                      value: _distance,
-                      min: 1,
-                      max: 300,
-                      divisions: 299,
-                      onChanged: (value) {
-                        setState(() => _distance = value);
-                        _calculate();
-                      },
-                    ),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('1 km',
-                          style: TextStyle(
-                              fontSize: 12, color: Colors.grey.shade500)),
-                      Text('300 km',
-                          style: TextStyle(
-                              fontSize: 12, color: Colors.grey.shade500)),
-                    ],
-                  ),
-
-                  const SizedBox(height: 32),
-
-                  // Calculate Button
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: _calculate,
-                      child: const Text(
-                        'ගාස්තුව ගණනය කරන්න',
-                        style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  // Result
-                  if (_calculatedFare != null)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            Colors.green.shade50,
-                            Colors.green.shade100,
-                          ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(24),
-                        border:
-                            Border.all(color: Colors.green.shade200, width: 1),
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(Icons.receipt_long_rounded,
-                              color: Colors.green.shade600, size: 40),
-                          const SizedBox(height: 12),
-                          Text(
-                            'ඇස්තමේන්තු ගාස්තුව',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.green.shade700,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Rs. ${_calculatedFare!.toStringAsFixed(2)}',
-                            style: TextStyle(
-                              fontSize: 36,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.green.shade800,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.green.shade200.withOpacity(0.5),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '${_distance.toStringAsFixed(1)} km | ${_busTypes[_selectedType]!['label']}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.green.shade800,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _searchByRoute = false),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: !_searchByRoute
+                                    ? Colors.white
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'නගරය අනුව',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: !_searchByRoute
+                                      ? AppTheme.deepGreen
+                                      : Colors.white,
+                                ),
                               ),
                             ),
                           ),
-                        ],
-                      ),
-                    )
-                        .animate()
-                        .fadeIn(duration: 400.ms)
-                        .scale(begin: const Offset(0.95, 0.95)),
-
-                  const SizedBox(height: 24),
-
-                  // Fare Table
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade50,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '📋 NTC ගාස්තු වගුව',
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 15),
                         ),
-                        SizedBox(height: 12),
-                        _FareTableRow('සාමාන්‍ය', 'Rs.40 + Rs.2.50/km'),
-                        _FareTableRow('අර්ධ සුපිරි', 'Rs.60 + Rs.3.80/km'),
-                        _FareTableRow('සුපිරි', 'Rs.80 + Rs.5.50/km'),
-                        _FareTableRow('අධිවේගී', 'Rs.100 + Rs.7.00/km'),
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _searchByRoute = true),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _searchByRoute
+                                    ? Colors.white
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'මාර්ග අංකය',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: _searchByRoute
+                                      ? AppTheme.deepGreen
+                                      : Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Search Inputs
+                  if (_searchByRoute) ...[
+                    _buildInputField(
+                      controller: _routeNumberController,
+                      hint: 'මාර්ග අංකය (උදා: 1, 32, E01)',
+                      icon: Icons.tag_rounded,
+                    ),
+                  ] else ...[
+                    _buildInputField(
+                      controller: _fromController,
+                      hint: 'කොහෙන්ද? (උදා: Colombo)',
+                      icon: Icons.trip_origin_rounded,
+                    ),
+                    const SizedBox(height: 12),
+                    Stack(
+                      children: [
+                        _buildInputField(
+                          controller: _toController,
+                          hint: 'කොහේටද? (උදා: Kandy)',
+                          icon: Icons.location_on_rounded,
+                        ),
+                        Positioned(
+                          right: 8,
+                          top: 8,
+                          child: GestureDetector(
+                            onTap: _swapCities,
+                            child: Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.2),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.swap_vert_rounded,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+
+                  const SizedBox(height: 16),
+
+                  // Search Button
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: _isLoading ? null : _searchFare,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: AppTheme.deepGreen,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        elevation: 0,
+                      ),
+                      child: _isLoading
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppTheme.deepGreen,
+                              ),
+                            )
+                          : const Text(
+                              'ගාස්තුව සොයන්න 🔍',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                     ),
                   ),
                 ],
               ),
-            ),
+            ).animate().fadeIn(duration: 400.ms).slideY(begin: -0.1, end: 0),
           ),
+
+          // Results
+          if (_fareResults.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+                child: Text(
+                  'ප්‍රතිඵල (${_fareResults.length})',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+
+          if (_fareResults.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final route = _fareResults[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _FareResultCard(route: route),
+                    )
+                        .animate()
+                        .fadeIn(delay: (100 * index).ms, duration: 400.ms)
+                        .slideY(begin: 0.1, end: 0);
+                  },
+                  childCount: _fareResults.length,
+                ),
+              ),
+            )
+          else if (_hasSearched && !_isLoading)
+            SliverFillRemaining(
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.search_off_rounded,
+                        size: 64, color: Colors.grey.shade300),
+                    const SizedBox(height: 16),
+                    Text(
+                      'ගාස්තු තොරතුරු හමු නොවීය',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade500,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'වෙනත් නගර නම් භාවිතා කරන්න',
+                      style:
+                          TextStyle(fontSize: 14, color: Colors.grey.shade400),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildInputField({
+    required TextEditingController controller,
+    required String hint,
+    required IconData icon,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.3)),
+      ),
+      child: TextField(
+        controller: controller,
+        style: const TextStyle(color: Colors.white),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(color: Colors.white.withOpacity(0.5)),
+          prefixIcon: Icon(icon, color: Colors.white.withOpacity(0.7)),
+          border: InputBorder.none,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        ),
       ),
     );
   }
 }
 
-class _FareTableRow extends StatelessWidget {
-  final String type;
-  final String rate;
+// Fare Result Card - shows all fare types
+class _FareResultCard extends StatelessWidget {
+  final BusRoute route;
 
-  const _FareTableRow(this.type, this.rate);
+  const _FareResultCard({required this.route});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final fares = route.getAvailableFares();
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(type, style: const TextStyle(fontSize: 14)),
-          Text(rate,
-              style:
-                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          // Header
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  gradient: AppTheme.primaryGradient,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  route.routeNumber,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      route.getDisplayName(true),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
+                    ),
+                    Text(
+                      '${route.from} → ${route.to}',
+                      style:
+                          TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          if (fares.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Divider(height: 1),
+            const SizedBox(height: 16),
+
+            // Fare Grid
+            ...fares.entries.map((entry) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            _getFareIcon(entry.key),
+                            size: 18,
+                            color: _getFareColor(entry.key),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            entry.key,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.grey.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _getFareColor(entry.key).withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          'Rs. ${entry.value.toStringAsFixed(0)}',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: _getFareColor(entry.key),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )),
+          ] else ...[
+            const SizedBox(height: 12),
+            Text(
+              'ගාස්තු තොරතුරු නැත',
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade400),
+            ),
+          ],
         ],
       ),
     );
+  }
+
+  IconData _getFareIcon(String type) {
+    switch (type) {
+      case 'Normal':
+        return Icons.directions_bus_rounded;
+      case 'Semi Luxury':
+        return Icons.airline_seat_recline_normal_rounded;
+      case 'A/C':
+        return Icons.ac_unit_rounded;
+      case 'Super Luxury':
+        return Icons.star_rounded;
+      case 'Expressway':
+        return Icons.speed_rounded;
+      default:
+        return Icons.payments_rounded;
+    }
+  }
+
+  Color _getFareColor(String type) {
+    switch (type) {
+      case 'Normal':
+        return AppTheme.deepGreen;
+      case 'Semi Luxury':
+        return Colors.orange.shade700;
+      case 'A/C':
+        return Colors.blue.shade700;
+      case 'Super Luxury':
+        return Colors.purple.shade700;
+      case 'Expressway':
+        return AppTheme.primaryRed;
+      default:
+        return Colors.grey.shade700;
+    }
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../config/theme.dart';
 import '../models/emergency_contact.dart';
 import '../services/firebase_service.dart';
 
@@ -23,7 +24,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
   }
 
   Future<void> _loadContacts() async {
-    _contacts = await _firebaseService.getEmergencyContacts();
+    _contacts = (await _firebaseService.getEmergencyContacts())
+        .cast<EmergencyContact>();
     setState(() => _isLoading = false);
   }
 
@@ -107,7 +109,6 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
               ),
               child: Column(
                 children: [
-                  // Back button
                   Row(
                     children: [
                       GestureDetector(
@@ -160,7 +161,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
             ).animate().fadeIn(duration: 400.ms),
           ),
 
-          // Quick Emergency Button
+          // Quick Emergency + Contacts
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.all(24),
@@ -218,7 +219,6 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
 
                   const SizedBox(height: 24),
 
-                  // Other contacts
                   const Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
@@ -292,7 +292,6 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                                     ],
                                   ),
                                 ),
-                                // Call Button
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 16, vertical: 10),

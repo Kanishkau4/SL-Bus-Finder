@@ -1,11 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../config/theme.dart';
-import '../providers/route_provider.dart';
 import '../models/bus_route.dart';
-import '../services/fare_calculator_service.dart';
-import 'route_detail_screen.dart';
+import '../services/firebase_service.dart';
 
 class RouteSearchScreen extends StatefulWidget {
   const RouteSearchScreen({super.key});
@@ -15,52 +12,50 @@ class RouteSearchScreen extends StatefulWidget {
 }
 
 class _RouteSearchScreenState extends State<RouteSearchScreen> {
-  final _startController = TextEditingController();
-  final _endController = TextEditingController();
+  final _searchController = TextEditingController();
+  final _firebaseService = FirebaseService();
+  List<BusRoute> _results = [];
+  bool _isLoading = false;
   bool _hasSearched = false;
+
+  Future<void> _search(String query) async {
+    if (query.trim().isEmpty) return;
+
+    setState(() {
+      _isLoading = true;
+      _hasSearched = true;
+    });
+
+    try {
+      final results = await _firebaseService.searchRoutes(query.trim());
+      setState(() => _results = results);
+    } catch (e) {
+      debugPrint('Search error: $e');
+    } finally {
+      setState(() => _isLoading = false);
+    }
+  }
 
   @override
   void dispose() {
-    _startController.dispose();
-    _endController.dispose();
+    _searchController.dispose();
     super.dispose();
-  }
-
-  void _search() {
-    final start = _startController.text.trim();
-    final end = _endController.text.trim();
-    if (start.isEmpty || end.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('කරුණාකර ආරම්භය සහ ගමනාන්තය ඇතුලත් කරන්න'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-    setState(() => _hasSearched = true);
-    context.read<RouteProvider>().searchRoutes(start, end);
-  }
-
-  void _swapStops() {
-    final temp = _startController.text;
-    _startController.text = _endController.text;
-    _endController.text = temp;
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.grey.shade50,
       body: CustomScrollView(
         slivers: [
-          // Header
+          // ✨ Gradient Header
           SliverToBoxAdapter(
             child: Container(
               padding: EdgeInsets.only(
                 top: MediaQuery.of(context).padding.top + 16,
                 left: 24,
                 right: 24,
-                bottom: 24,
+                bottom: 28,
               ),
               decoration: const BoxDecoration(
                 gradient: AppTheme.primaryGradient,
@@ -72,8 +67,16 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(
+                    'මාර්ග සොයන්න 🔍',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.white.withOpacity(0.8),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
                   const Text(
-                    'මාර්ගය සොයන්න 🔍',
+                    'බස් මාර්ගය සොයන්න',
                     style: TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
@@ -82,358 +85,185 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  // Search Fields
+                  // Search Bar
                   Container(
-                    padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(24),
+                      borderRadius: BorderRadius.circular(20),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withOpacity(0.1),
-                          blurRadius: 20,
-                          offset: const Offset(0, 8),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
                         ),
                       ],
                     ),
-                    child: Column(
-                      children: [
-                        // Start Location
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Colors.green.shade50,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(Icons.trip_origin,
-                                  color: Colors.green.shade600, size: 20),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _startController,
-                                decoration: InputDecoration(
-                                  hintText: 'ආරම්භය / From',
-                                  hintStyle:
-                                      TextStyle(color: Colors.grey.shade400),
-                                  border: InputBorder.none,
-                                  contentPadding: EdgeInsets.zero,
-                                  isDense: true,
-                                ),
-                              ),
-                            ),
-                          ],
+                    child: TextField(
+                      controller: _searchController,
+                      onSubmitted: _search,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        hintText: 'මාර්ග අංකය, නගරය...',
+                        hintStyle: TextStyle(color: Colors.grey.shade400),
+                        prefixIcon:
+                            Icon(Icons.search, color: Colors.grey.shade400),
+                        suffixIcon: _searchController.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 20),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() {
+                                    _results = [];
+                                    _hasSearched = false;
+                                  });
+                                },
+                              )
+                            : null,
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 16,
                         ),
-
-                        // Divider with Swap button
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Divider(color: Colors.grey.shade200),
-                              ),
-                              GestureDetector(
-                                onTap: _swapStops,
-                                child: Container(
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.primaryRed.withOpacity(0.1),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: const Icon(
-                                    Icons.swap_vert_rounded,
-                                    color: AppTheme.primaryRed,
-                                    size: 20,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Divider(color: Colors.grey.shade200),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        // End Location
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Colors.red.shade50,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(Icons.location_on,
-                                  color: Colors.red.shade600, size: 20),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _endController,
-                                decoration: InputDecoration(
-                                  hintText: 'ගමනාන්තය / To',
-                                  hintStyle:
-                                      TextStyle(color: Colors.grey.shade400),
-                                  border: InputBorder.none,
-                                  contentPadding: EdgeInsets.zero,
-                                  isDense: true,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        // Search Button
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            onPressed: _search,
-                            icon: const Icon(Icons.search_rounded),
-                            label: const Text(
-                              'බස් සොයන්න',
-                              style: TextStyle(
-                                  fontSize: 16, fontWeight: FontWeight.w600),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ],
               ),
-            ),
+            ).animate().fadeIn(duration: 400.ms).slideY(begin: -0.1, end: 0),
+          ),
+
+          // Quick Filter Chips
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _FilterChip(
+                      label: 'කොළඹ',
+                      onTap: () {
+                        _searchController.text = 'Colombo';
+                        _search('Colombo');
+                      },
+                    ),
+                    _FilterChip(
+                      label: 'මහනුවර',
+                      onTap: () {
+                        _searchController.text = 'Kandy';
+                        _search('Kandy');
+                      },
+                    ),
+                    _FilterChip(
+                      label: 'ගාල්ල',
+                      onTap: () {
+                        _searchController.text = 'Galle';
+                        _search('Galle');
+                      },
+                    ),
+                    _FilterChip(
+                      label: 'මාතර',
+                      onTap: () {
+                        _searchController.text = 'Matara';
+                        _search('Matara');
+                      },
+                    ),
+                    _FilterChip(
+                      label: 'යාපනය',
+                      onTap: () {
+                        _searchController.text = 'Jaffna';
+                        _search('Jaffna');
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ).animate().fadeIn(delay: 200.ms, duration: 400.ms),
           ),
 
           // Results
-          SliverToBoxAdapter(
-            child: Consumer<RouteProvider>(
-              builder: (context, provider, child) {
-                if (provider.isLoading) {
-                  return const Padding(
-                    padding: EdgeInsets.all(40),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
+          if (_isLoading)
+            const SliverFillRemaining(
+              child: Center(
+                child: CircularProgressIndicator(color: AppTheme.primaryRed),
+              ),
+            )
+          else if (_results.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final route = _results[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _RouteResultCard(route: route),
+                    )
+                        .animate()
+                        .fadeIn(delay: (100 * index).ms, duration: 400.ms)
+                        .slideX(begin: 0.05, end: 0);
+                  },
+                  childCount: _results.length,
+                ),
+              ),
+            )
+          else if (_hasSearched)
+            SliverFillRemaining(
+              child: _EmptyState(
+                icon: Icons.search_off_rounded,
+                title: 'ප්‍රතිඵල හමු නොවීය',
+                subtitle: 'වෙනත් නමකින් සොයන්න',
+              ),
+            )
+          else
+            SliverFillRemaining(
+              child: _EmptyState(
+                icon: Icons.directions_bus_rounded,
+                title: 'මාර්ගයක් සොයන්න',
+                subtitle: 'මාර්ග අංකය හෝ නගරය ලියන්න',
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
-                if (!_hasSearched) {
-                  return Padding(
-                    padding: const EdgeInsets.all(40),
-                    child: Center(
-                      child: Column(
-                        children: [
-                          Icon(Icons.directions_bus_outlined,
-                              size: 64, color: Colors.grey.shade300),
-                          const SizedBox(height: 16),
-                          Text(
-                            'ඔබේ ගමනාන්තය සොයන්න',
-                            style: TextStyle(
-                                fontSize: 16, color: Colors.grey.shade500),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
+class _FilterChip extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
 
-                // Direct Routes
-                if (provider.searchResults.isNotEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'සෘජු මාර්ග (${provider.searchResults.length})',
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        ...provider.searchResults.map((route) {
-                          double distance = route.getDistanceBetweenStops(
-                            _startController.text.trim(),
-                            _endController.text.trim(),
-                          );
-                          double fare = FareCalculatorService.calculateFare(
-                              distance, route.type);
+  const _FilterChip({required this.label, required this.onTap});
 
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: _RouteResultCard(
-                              route: route,
-                              distance: distance,
-                              fare: fare,
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => RouteDetailScreen(
-                                    route: route,
-                                    startStop: _startController.text.trim(),
-                                    endStop: _endController.text.trim(),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
-                  );
-                }
-
-                // Interchange Routes
-                if (provider.interchangeResults.isNotEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.orange.shade50,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.info_outline,
-                                  color: Colors.orange.shade700),
-                              const SizedBox(width: 8),
-                              const Expanded(
-                                child: Text(
-                                  'සෘජු මාර්ගයක් නැත. බස් මාරු කරන්න:',
-                                  style: TextStyle(fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        ...provider.interchangeResults.map((option) {
-                          final firstRoute = option['firstRoute'] as BusRoute;
-                          final secondRoute = option['secondRoute'] as BusRoute;
-                          final interchange =
-                              option['interchangeStop'] as String;
-                          final interchangeSinhala =
-                              option['interchangeStopSinhala'] as String;
-
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 16),
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(20),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.05),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: Column(
-                              children: [
-                                // First Bus
-                                _InterchangeStep(
-                                  stepNumber: '1',
-                                  routeNumber: firstRoute.routeNumber,
-                                  from: _startController.text.trim(),
-                                  to: interchange,
-                                  color: AppTheme.primaryRed,
-                                ),
-                                // Interchange Point
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 8),
-                                  child: Row(
-                                    children: [
-                                      const SizedBox(width: 20),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 12, vertical: 6),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.accentGold
-                                              .withOpacity(0.2),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.swap_horiz_rounded,
-                                                size: 16, color: Colors.orange),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              '$interchange බැස බස් මාරු කරන්න',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                                color: Colors.orange,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                // Second Bus
-                                _InterchangeStep(
-                                  stepNumber: '2',
-                                  routeNumber: secondRoute.routeNumber,
-                                  from: interchange,
-                                  to: _endController.text.trim(),
-                                  color: AppTheme.deepGreen,
-                                ),
-                              ],
-                            ),
-                          ).animate().fadeIn().slideX(begin: 0.05, end: 0);
-                        }),
-                      ],
-                    ),
-                  );
-                }
-
-                // No Results
-                return Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: Center(
-                    child: Column(
-                      children: [
-                        Icon(Icons.bus_alert_rounded,
-                            size: 64, color: Colors.grey.shade300),
-                        const SizedBox(height: 16),
-                        Text(
-                          'මාර්ගයක් හමු නොවීය 😕',
-                          style: TextStyle(
-                              fontSize: 16, color: Colors.grey.shade500),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'නිවැරදි නම් ඇතුළත් කරන්න (උදා: Colombo Fort)',
-                          style: TextStyle(
-                              fontSize: 13, color: Colors.grey.shade400),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: Colors.grey.shade200),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: Colors.grey.shade700,
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -441,167 +271,156 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
 
 class _RouteResultCard extends StatelessWidget {
   final BusRoute route;
-  final double distance;
-  final double fare;
-  final VoidCallback onTap;
 
-  const _RouteResultCard({
-    required this.route,
-    required this.distance,
-    required this.fare,
-    required this.onTap,
-  });
+  const _RouteResultCard({required this.route});
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          // Route Number Badge
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              gradient: AppTheme.primaryGradient,
+              borderRadius: BorderRadius.circular(16),
             ),
-          ],
-        ),
-        child: Row(
-          children: [
-            // Route Number Badge
-            Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                gradient: AppTheme.primaryGradient,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.directions_bus,
-                      color: Colors.white, size: 20),
-                  Text(
-                    route.routeNumber,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
+            child: Center(
+              child: Text(
+                route.routeNumber,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+                textAlign: TextAlign.center,
               ),
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    route.routeName,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 15),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  route.getDisplayName(true),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 15,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${route.typeDisplay} • ${route.operator_}',
-                    style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${route.from} → ${route.to}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.grey.shade500,
                   ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.blue.shade50,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          '${distance.toStringAsFixed(1)} km',
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.blue.shade700,
-                              fontWeight: FontWeight.w600),
-                        ),
+                ),
+                const SizedBox(height: 6),
+                // Fare chips
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    if (route.normalFare != null)
+                      _FareTag(label: 'සාමාන්‍ය', fare: route.normalFare!),
+                    if (route.expresswayFare != null)
+                      _FareTag(
+                        label: 'අධිවේගී',
+                        fare: route.expresswayFare!,
+                        color: Colors.blue,
                       ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.green.shade50,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          'Rs. ${fare.toStringAsFixed(0)}',
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.green.shade700,
-                              fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ),
-            Icon(Icons.chevron_right_rounded, color: Colors.grey.shade400),
-          ],
-        ),
-      ).animate().fadeIn().slideX(begin: 0.05, end: 0),
+          ),
+          Icon(Icons.chevron_right_rounded, color: Colors.grey.shade400),
+        ],
+      ),
     );
   }
 }
 
-class _InterchangeStep extends StatelessWidget {
-  final String stepNumber;
-  final String routeNumber;
-  final String from;
-  final String to;
+class _FareTag extends StatelessWidget {
+  final String label;
+  final double fare;
   final Color color;
 
-  const _InterchangeStep({
-    required this.stepNumber,
-    required this.routeNumber,
-    required this.from,
-    required this.to,
-    required this.color,
+  const _FareTag({
+    required this.label,
+    required this.fare,
+    this.color = AppTheme.primaryRed,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        CircleAvatar(
-          radius: 14,
-          backgroundColor: color,
-          child: Text(stepNumber,
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12)),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        '$label Rs.${fare.toStringAsFixed(0)}',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: color,
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Route $routeNumber',
-                style: TextStyle(fontWeight: FontWeight.bold, color: color),
-              ),
-              Text(
-                '$from → $to',
-                style: const TextStyle(fontSize: 13),
-              ),
-            ],
+      ),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  const _EmptyState({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 64, color: Colors.grey.shade300),
+          const SizedBox(height: 16),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: Colors.grey.shade500,
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            style: TextStyle(fontSize: 14, color: Colors.grey.shade400),
+          ),
+        ],
+      ),
     );
   }
 }
