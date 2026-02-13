@@ -757,5 +757,16 @@ class FirebaseService {
     }
   }
 
-  Future<dynamic> getRouteById(String id) async {}
+  Future<BusRoute?> getRouteById(String id) async {
+    try {
+      final doc = await _db.collection('routes').doc(id).get();
+      if (doc.exists && doc.data() != null) {
+        return BusRoute.fromFirestore(doc.data()!, doc.id);
+      }
+      return null;
+    } catch (e) {
+      debugPrint('Error getting route by id: $e');
+      return null;
+    }
+  }
 }

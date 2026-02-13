@@ -1,6 +1,8 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import 'package:flutter/material.dart';
 import '../models/bus_route.dart';
+import 'firebase_service.dart';
 
 /// Service class to handle all SharedPreferences operations for saved routes
 /// This centralizes preference management and provides a clean API for route persistence
@@ -38,13 +40,62 @@ class PreferencesService {
     try {
       final prefs = await _preferences;
       final savedJson = prefs.getStringList(_savedRoutesKey) ?? [];
+      final validRoutes = <BusRoute>[];
+      final updatedJsonList = <String>[];
+      bool needsUpdate = false;
 
-      return savedJson.map((json) {
-        final map = jsonDecode(json) as Map<String, dynamic>;
-        return BusRoute.fromMap(map['id'] ?? '', map);
-      }).toList();
+      for (final item in savedJson) {
+        try {
+          // 1. Try to parse as JSON (New Format)
+          if (item.trim().startsWith('{')) {
+            final map = jsonDecode(item) as Map<String, dynamic>;
+            final route = BusRoute.fromMap(map['id'] ?? '', map);
+            validRoutes.add(route);
+            updatedJsonList.add(item); // Keep existing valid JSON
+          } else {
+            // Not a JSON object, might be ID
+            throw const FormatException('Not a JSON object');
+          }
+        } catch (e) {
+          // 2. If JSON parse fails, assume it's an Old Format (ID string)
+          if (item.trim().isNotEmpty && !item.trim().startsWith('{')) {
+            debugPrint('⚠️ Migrating legacy route ID: $item');
+            try {
+              // Fetch full route details from Firebase
+              final route = await FirebaseService().getRouteById(item);
+
+              if (route != null) {
+                validRoutes.add(route);
+
+                // Create new JSON string for this route
+                final routeJson = jsonEncode({
+                  'id': route.id,
+                  ...route.toMap(),
+                });
+                updatedJsonList.add(routeJson);
+                needsUpdate = true;
+                debugPrint('✅ Migration successful for: ${route.routeNumber}');
+              } else {
+                debugPrint('❌ Route ID not found in DB, removing: $item');
+                needsUpdate = true; // Mark to remove this invalid ID
+              }
+            } catch (migrationError) {
+              debugPrint('❌ Migration error for $item: $migrationError');
+              needsUpdate = true;
+            }
+          }
+        }
+      }
+
+      // 3. Save updated list if changes occurred
+      if (needsUpdate) {
+        await prefs.setStringList(_savedRoutesKey, updatedJsonList);
+        debugPrint('💾 Saved routes list updated/migrated.');
+      }
+
+      return validRoutes;
     } catch (e) {
-      print('Error loading saved routes: $e');
+      debugPrint('Error loading saved routes: $e');
       return [];
     }
   }
