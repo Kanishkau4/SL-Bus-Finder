@@ -30,7 +30,7 @@ class EmergencyContact {
     );
   }
 
-  get nameSinhala => null;
+  String get nameSinhala => nameSi;
 
   String getDisplayName(bool isSinhala) {
     if (isSinhala && nameSi.isNotEmpty) return nameSi;

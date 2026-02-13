@@ -48,49 +48,32 @@ class FirebaseService {
   /// Search routes by query (route number, from, to)
   Future<List<BusRoute>> searchRoutes(String query) async {
     try {
-      final q = query.trim().toUpperCase();
+      final q = query.trim().toLowerCase();
       final results = <BusRoute>[];
 
-      // Search by route number
-      final byNumber = await _db
+      // 1. Search by exact keyword match (highest accuracy for city names)
+      final keywordSnapshot = await _db
           .collection('routes')
-          .where('route_number', isGreaterThanOrEqualTo: q)
-          .where('route_number', isLessThanOrEqualTo: '$q\uf8ff')
-          .limit(20)
+          .where('search_keywords', arrayContains: q)
+          .limit(30)
           .get();
 
-      for (final doc in byNumber.docs) {
+      for (final doc in keywordSnapshot.docs) {
         results.add(BusRoute.fromFirestore(doc.data(), doc.id));
       }
 
-      // Search by city name
-      final qLower = query.trim().toLowerCase();
-
-      final byFrom = await _db
+      // 2. Search by Route Number prefix if numeric or no results
+      final qUpper = query.trim().toUpperCase();
+      final numberSnapshot = await _db
           .collection('routes')
-          .where('from_lower', isGreaterThanOrEqualTo: qLower)
-          .where('from_lower', isLessThanOrEqualTo: '$qLower\uf8ff')
-          .limit(15)
+          .where('route_number', isGreaterThanOrEqualTo: qUpper)
+          .where('route_number', isLessThanOrEqualTo: '$qUpper\uf8ff')
+          .limit(20)
           .get();
 
-      for (final doc in byFrom.docs) {
-        final route = BusRoute.fromFirestore(doc.data(), doc.id);
-        if (!results.any((r) => r.id == route.id)) {
-          results.add(route);
-        }
-      }
-
-      final byTo = await _db
-          .collection('routes')
-          .where('to_lower', isGreaterThanOrEqualTo: qLower)
-          .where('to_lower', isLessThanOrEqualTo: '$qLower\uf8ff')
-          .limit(15)
-          .get();
-
-      for (final doc in byTo.docs) {
-        final route = BusRoute.fromFirestore(doc.data(), doc.id);
-        if (!results.any((r) => r.id == route.id)) {
-          results.add(route);
+      for (final doc in numberSnapshot.docs) {
+        if (!results.any((r) => r.id == doc.id)) {
+          results.add(BusRoute.fromFirestore(doc.data(), doc.id));
         }
       }
 
@@ -101,37 +84,9 @@ class FirebaseService {
     }
   }
 
-  // ✅ FIX: Add searchByRouteNumber for fare_calculator
+  // ✅ Search by route number exactly
   Future<List<BusRoute>> searchByRouteNumber(String routeNumber) async {
-    try {
-      final q = routeNumber.trim().toUpperCase();
-
-      final snapshot = await _db
-          .collection('routes')
-          .where('route_number', isEqualTo: q)
-          .get();
-
-      // If exact match not found, try prefix match
-      if (snapshot.docs.isEmpty) {
-        final prefixSnapshot = await _db
-            .collection('routes')
-            .where('route_number', isGreaterThanOrEqualTo: q)
-            .where('route_number', isLessThanOrEqualTo: '$q\uf8ff')
-            .limit(20)
-            .get();
-
-        return prefixSnapshot.docs.map<BusRoute>((doc) {
-          return BusRoute.fromFirestore(doc.data(), doc.id);
-        }).toList();
-      }
-
-      return snapshot.docs.map<BusRoute>((doc) {
-        return BusRoute.fromFirestore(doc.data(), doc.id);
-      }).toList();
-    } catch (e) {
-      debugPrint('Error searching by route number: $e');
-      return [];
-    }
+    return searchRoutes(routeNumber); // Reuse searchRoutes which handles both
   }
 
   /// Search fare by from city & to city
@@ -139,46 +94,43 @@ class FirebaseService {
     try {
       final fromLower = from.trim().toLowerCase();
       final toLower = to.trim().toLowerCase();
-      final results = <BusRoute>[];
 
-      // Exact match
-      final exact = await _db
+      // Query for first city and filter by second city locally
+      final snapshot = await _db
           .collection('routes')
-          .where('from_lower', isEqualTo: fromLower)
-          .where('to_lower', isEqualTo: toLower)
+          .where('search_keywords', arrayContains: fromLower)
           .get();
 
-      for (final doc in exact.docs) {
-        results.add(BusRoute.fromFirestore(doc.data(), doc.id));
-      }
+      final results = <BusRoute>[];
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        final keywords = List<String>.from(data['search_keywords'] ?? []);
+        final fromCity = (data['from'] as String? ?? '').toLowerCase();
+        final toCity = (data['to'] as String? ?? '').toLowerCase();
 
-      // Reverse match
-      if (results.isEmpty) {
-        final reverse = await _db
-            .collection('routes')
-            .where('from_lower', isEqualTo: toLower)
-            .where('to_lower', isEqualTo: fromLower)
-            .get();
-
-        for (final doc in reverse.docs) {
-          results.add(BusRoute.fromFirestore(doc.data(), doc.id));
+        if (keywords.contains(toLower) ||
+            fromCity.contains(toLower) ||
+            toCity.contains(toLower)) {
+          results.add(BusRoute.fromFirestore(data, doc.id));
         }
       }
 
-      // Partial match
+      // Try reverse query if empty
       if (results.isEmpty) {
-        final partial = await _db
+        final reverseSnapshot = await _db
             .collection('routes')
-            .where('from_lower', isGreaterThanOrEqualTo: fromLower)
-            .where('from_lower', isLessThanOrEqualTo: '$fromLower\uf8ff')
-            .limit(30)
+            .where('search_keywords', arrayContains: toLower)
             .get();
 
-        for (final doc in partial.docs) {
+        for (final doc in reverseSnapshot.docs) {
           final data = doc.data();
-          final toVal = (data['to'] as String? ?? '').toLowerCase();
-          final toSiVal = data['to_si'] as String? ?? '';
-          if (toVal.contains(toLower) || toSiVal.contains(to.trim())) {
+          final fromCity = (data['from'] as String? ?? '').toLowerCase();
+          final toCity = (data['to'] as String? ?? '').toLowerCase();
+          final keywords = List<String>.from(data['search_keywords'] ?? []);
+
+          if (keywords.contains(fromLower) ||
+              fromCity.contains(fromLower) ||
+              toCity.contains(fromLower)) {
             results.add(BusRoute.fromFirestore(data, doc.id));
           }
         }
@@ -355,14 +307,59 @@ class FirebaseService {
 
   Future<List<Timetable>> getAllTimetables() async {
     try {
-      final snapshot =
-          await _db.collection('timetables').orderBy('title').get();
+      debugPrint('🔍 Starting timetable fetch...');
 
-      return snapshot.docs.map<Timetable>((doc) {
-        return Timetable.fromMap(doc.id, doc.data());
-      }).toList();
+      final collectionsToTry = [
+        'timetables',
+        'timetable',
+        'Timetables',
+        'Timetable',
+        'schedules'
+      ];
+      QuerySnapshot<Map<String, dynamic>>? snapshot;
+
+      for (final coll in collectionsToTry) {
+        try {
+          debugPrint('🔎 Checking collection: $coll');
+          final check = await _db.collection(coll).get();
+          debugPrint('📊 Collection $coll has ${check.docs.length} documents');
+
+          if (check.docs.isNotEmpty) {
+            snapshot = check;
+            debugPrint('✅ Found timetable data in collection: $coll');
+            break;
+          }
+        } catch (e) {
+          debugPrint('⚠️ accessing collection $coll failed: $e');
+          // Continue to next collection name
+        }
+      }
+
+      if (snapshot == null) {
+        debugPrint('❌ No timetable collection found among common names');
+        return [];
+      }
+
+      final results = <Timetable>[];
+      for (var doc in snapshot.docs) {
+        try {
+          final data = doc.data();
+          debugPrint('📄 Processing doc ${doc.id}: $data');
+
+          // Title might be under 'title', 'name', or 'route_name'
+          final timetable = Timetable.fromMap(doc.id, data);
+
+          results.add(timetable);
+          debugPrint('✅ Added timetable: ${timetable.title}');
+        } catch (e) {
+          debugPrint('❌ Error parsing timetable ${doc.id}: $e');
+        }
+      }
+
+      debugPrint('✅ Returning ${results.length} timetables total');
+      return results;
     } catch (e) {
-      debugPrint('Error getting timetables: $e');
+      debugPrint('❌ Error getting timetables: $e');
       return [];
     }
   }
@@ -417,20 +414,23 @@ class FirebaseService {
         'name_si': 'පොලිස් හදිසි ඇමතුම්',
         'number': '119',
         'icon': 'police',
+        'category': 'police',
         'order': 1,
       },
       {
         'name': 'Ambulance / Fire',
         'name_si': 'ගිලන් රථ / ගිනි නිවීම',
         'number': '110',
-        'icon': 'ambulance',
+        'icon': 'medical',
+        'category': 'medical',
         'order': 2,
       },
       {
         'name': 'Accident Service (Colombo)',
         'name_si': 'අනතුරු සේවය (කොළඹ)',
         'number': '011-2691111',
-        'icon': 'hospital',
+        'icon': 'medical',
+        'category': 'medical',
         'order': 3,
       },
       {
@@ -438,13 +438,15 @@ class FirebaseService {
         'name_si': 'NTC බස් පැමිණිලි',
         'number': '1955',
         'icon': 'bus',
+        'category': 'transport',
         'order': 4,
       },
       {
         'name': 'SLTB Information',
         'name_si': 'SLTB තොරතුරු',
         'number': '011-2581120',
-        'icon': 'info',
+        'icon': 'bus',
+        'category': 'transport',
         'order': 5,
       },
       {
@@ -452,6 +454,7 @@ class FirebaseService {
         'name_si': 'සංචාරක පොලිසිය',
         'number': '011-2421052',
         'icon': 'police',
+        'category': 'police',
         'order': 6,
       },
     ];

@@ -11,7 +11,8 @@ import '../providers/language_provider.dart';
 import '../services/firebase_service.dart';
 
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key});
+  final BusRoute? initialRoute;
+  const MapScreen({super.key, this.initialRoute});
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -38,7 +39,14 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
-    _loadRoutes();
+    if (widget.initialRoute != null) {
+      _routes = [widget.initialRoute!];
+      _selectedRoute = widget.initialRoute;
+      _isLoading = false;
+      _geocodeRoutes(_routes);
+    } else {
+      _loadRoutes();
+    }
     _getCurrentLocation();
   }
 

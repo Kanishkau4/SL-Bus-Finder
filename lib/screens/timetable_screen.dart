@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:provider/provider.dart';
 import '../config/theme.dart';
 import '../models/timetable.dart';
 import '../services/firebase_service.dart';
+import '../providers/language_provider.dart';
 
 class TimetableScreen extends StatefulWidget {
   const TimetableScreen({super.key});
@@ -37,6 +39,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = Provider.of<LanguageProvider>(context);
+
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
       body: CustomScrollView(
@@ -65,16 +69,16 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'කාල සටහන ⏰',
+                    lang.getText('කාල සටහන ⏰', 'Timetable ⏰'),
                     style: TextStyle(
                       fontSize: 14,
                       color: Colors.white.withOpacity(0.8),
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'බස් වේලාවන්',
-                    style: TextStyle(
+                  Text(
+                    lang.getText('බස් වේලාවන්', 'Bus Timings'),
+                    style: const TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
@@ -82,7 +86,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'ප්‍රධාන මාර්ගවල බස් පිටත්වීමේ වේලාවන්',
+                    lang.getText('ප්‍රධාන මාර්ගවල බස් පිටත්වීමේ වේලාවන්',
+                        'Bus departure times on main routes'),
                     style: TextStyle(
                       fontSize: 13,
                       color: Colors.white.withOpacity(0.7),
@@ -109,7 +114,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                         size: 64, color: Colors.grey.shade300),
                     const SizedBox(height: 16),
                     Text(
-                      'කාල සටහන් නැත',
+                      lang.getText('කාල සටහන් නැත', 'No timetables found'),
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
@@ -118,7 +123,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'ඉක්මනින් එකතු වේ',
+                      lang.getText('ඉක්මනින් එකතු වේ', 'Coming soon'),
                       style:
                           TextStyle(fontSize: 14, color: Colors.grey.shade400),
                     ),
@@ -137,7 +142,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
                       padding: const EdgeInsets.only(bottom: 12),
                       child: _TimetableCard(
                         timetable: tt,
-                        onTap: () => _showTrips(context, tt),
+                        onTap: () => _showTrips(context, tt, lang),
+                        isSinhala: lang.isSinhala,
                       ),
                     )
                         .animate()
@@ -153,7 +159,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
     );
   }
 
-  void _showTrips(BuildContext context, Timetable timetable) {
+  void _showTrips(
+      BuildContext context, Timetable timetable, LanguageProvider lang) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -161,6 +168,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
       builder: (_) => _TimetableDetailSheet(
         timetable: timetable,
         firebaseService: _firebaseService,
+        lang: lang,
       ),
     );
   }
@@ -169,8 +177,13 @@ class _TimetableScreenState extends State<TimetableScreen> {
 class _TimetableCard extends StatelessWidget {
   final Timetable timetable;
   final VoidCallback onTap;
+  final bool isSinhala;
 
-  const _TimetableCard({required this.timetable, required this.onTap});
+  const _TimetableCard({
+    required this.timetable,
+    required this.onTap,
+    required this.isSinhala,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -210,7 +223,7 @@ class _TimetableCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    timetable.getDisplayTitle(true),
+                    timetable.getDisplayTitle(isSinhala),
                     style: const TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 15,
@@ -274,10 +287,12 @@ class _MiniChip extends StatelessWidget {
 class _TimetableDetailSheet extends StatefulWidget {
   final Timetable timetable;
   final FirebaseService firebaseService;
+  final LanguageProvider lang;
 
   const _TimetableDetailSheet({
     required this.timetable,
     required this.firebaseService,
+    required this.lang,
   });
 
   @override
@@ -341,7 +356,7 @@ class _TimetableDetailSheetState extends State<_TimetableDetailSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    widget.timetable.getDisplayTitle(true),
+                    widget.timetable.getDisplayTitle(widget.lang.isSinhala),
                     style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
@@ -381,7 +396,8 @@ class _TimetableDetailSheetState extends State<_TimetableDetailSheet> {
                   : _trips.isEmpty
                       ? Center(
                           child: Text(
-                            'වේලාවන් නැත',
+                            widget.lang
+                                .getText('වේලාවන් නැත', 'No timings found'),
                             style: TextStyle(color: Colors.grey.shade400),
                           ),
                         )

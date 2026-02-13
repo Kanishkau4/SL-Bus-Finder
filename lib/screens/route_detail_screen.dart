@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+
 import '../config/theme.dart';
 import '../models/bus_route.dart';
 import '../providers/language_provider.dart';
 import '../services/saved_routes_service.dart';
+import 'map_screen.dart';
 
 class RouteDetailScreen extends StatefulWidget {
   final BusRoute route;
@@ -27,22 +28,23 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   }
 
   Future<void> _checkSaved() async {
-    final saved = await _savedService.isRouteSaved(widget.route.id);
+    final saved = await _savedService.isRouteSaved(widget.route);
     if (mounted) setState(() => _isSaved = saved);
   }
 
-  Future<void> _toggleSave() async {
+  Future<void> _toggleSave(LanguageProvider lang) async {
     if (_isSaved) {
-      await _savedService.removeRoute(widget.route.id);
+      await _savedService.removeRoute(widget.route);
     } else {
-      await _savedService.saveRoute(widget.route.id);
+      await _savedService.saveRoute(widget.route);
     }
     if (mounted) setState(() => _isSaved = !_isSaved);
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content:
-            Text(_isSaved ? 'මාර්ගය Save කරන ලදී ⭐' : 'මාර්ගය ඉවත් කරන ලදී'),
+        content: Text(_isSaved
+            ? lang.getText('මාර්ගය Save කරන ලදී ⭐', 'Route Saved ⭐')
+            : lang.getText('මාර්ගය ඉවත් කරන ලදී', 'Route Removed')),
         backgroundColor: _isSaved ? AppTheme.deepGreen : Colors.grey.shade700,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -108,7 +110,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                         children: [
                           // Save Button
                           GestureDetector(
-                            onTap: _toggleSave,
+                            onTap: () => _toggleSave(lang),
                             child: Container(
                               padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
@@ -436,9 +438,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
                   // === Map Preview Card ===
                   GestureDetector(
-                    onTap: () {
-                      _openInGoogleMaps(route.from, route.to);
-                    },
+                    onTap: () => _openMapScreen(context),
                     child: _DetailCard(
                       child: Row(
                         children: [
@@ -503,17 +503,13 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     );
   }
 
-  Future<void> _openInGoogleMaps(String from, String to) async {
-    final url = Uri.parse(
-      'https://www.google.com/maps/dir/?api=1'
-      '&origin=${Uri.encodeComponent(from + ", Sri Lanka")}'
-      '&destination=${Uri.encodeComponent(to + ", Sri Lanka")}'
-      '&travelmode=transit',
+  void _openMapScreen(BuildContext context) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MapScreen(initialRoute: widget.route),
+      ),
     );
-
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-    }
   }
 }
 

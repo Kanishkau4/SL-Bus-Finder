@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:provider/provider.dart';
 import '../config/theme.dart';
 import '../models/bus_route.dart';
 import '../services/preferences_service.dart';
+import '../providers/language_provider.dart';
 
 class SavedRoutesScreen extends StatefulWidget {
   const SavedRoutesScreen({super.key});
@@ -36,7 +38,7 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
     }
   }
 
-  Future<void> _removeRoute(int index) async {
+  Future<void> _removeRoute(int index, LanguageProvider lang) async {
     final success = await _prefsService.removeRoute(index);
 
     if (success) {
@@ -45,7 +47,7 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('මාර්ගය ඉවත් කරන ලදී'),
+            content: Text(lang.getText('මාර්ගය ඉවත් කරන ලදී', 'Route removed')),
             backgroundColor: AppTheme.primaryRed,
             behavior: SnackBarBehavior.floating,
             shape:
@@ -64,6 +66,8 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = Provider.of<LanguageProvider>(context);
+
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
       body: CustomScrollView(
@@ -108,16 +112,16 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Save කරපු මාර්ග 📌',
+                        lang.getText('Save කරපු මාර්ග 📌', 'Saved Routes 📌'),
                         style: TextStyle(
                           fontSize: 14,
                           color: Colors.white.withOpacity(0.8),
                         ),
                       ),
                       const SizedBox(height: 4),
-                      const Text(
-                        'ඔබේ මාර්ග',
-                        style: TextStyle(
+                      Text(
+                        lang.getText('ඔබේ මාර්ග', 'Your Routes'),
+                        style: const TextStyle(
                           fontSize: 24,
                           fontWeight: FontWeight.bold,
                           color: Colors.white,
@@ -146,7 +150,7 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
                         size: 72, color: Colors.grey.shade300),
                     const SizedBox(height: 16),
                     Text(
-                      'Save කරපු මාර්ග නැත',
+                      lang.getText('Save කරපු මාර්ග නැත', 'No saved routes'),
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
@@ -157,7 +161,8 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 48),
                       child: Text(
-                        'මාර්ග සෙවීමේදී ❤️ ඔබන්න save කරන්න',
+                        lang.getText('මාර්ග සෙවීමේදී ❤️ ඔබන්න save කරන්න',
+                            'Tap ❤️ during search to save a route'),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                             fontSize: 14, color: Colors.grey.shade400),
@@ -188,7 +193,7 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
                           ),
                           child: Icon(Icons.delete, color: Colors.red.shade400),
                         ),
-                        onDismissed: (_) => _removeRoute(index),
+                        onDismissed: (_) => _removeRoute(index, lang),
                         child: Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
@@ -229,7 +234,7 @@ class _SavedRoutesScreenState extends State<SavedRoutesScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      route.getDisplayName(true),
+                                      route.getDisplayName(lang.isSinhala),
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w600,
                                         fontSize: 15,

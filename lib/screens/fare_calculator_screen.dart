@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:provider/provider.dart';
 import '../config/theme.dart';
 import '../models/bus_route.dart';
+import '../models/bus_stop.dart';
 import '../services/firebase_service.dart';
+import '../providers/language_provider.dart';
 
 class FareCalculatorScreen extends StatefulWidget {
   const FareCalculatorScreen({super.key});
@@ -17,10 +20,72 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
   final _routeNumberController = TextEditingController();
   final _firebaseService = FirebaseService();
 
+  final _fromFocus = FocusNode();
+  final _toFocus = FocusNode();
+
   List<BusRoute> _fareResults = [];
+  List<BusStop> _allStops = [];
+  List<BusStop> _suggestions = [];
+  String _activeField = ''; // 'from' or 'to'
   bool _isLoading = false;
   bool _hasSearched = false;
   bool _searchByRoute = false; // toggle between city/route search
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStops();
+    _fromController.addListener(() => _onSearchChanged('from'));
+    _toController.addListener(() => _onSearchChanged('to'));
+    _fromFocus.addListener(() => _onFocusChanged('from'));
+    _toFocus.addListener(() => _onFocusChanged('to'));
+  }
+
+  Future<void> _loadStops() async {
+    final stops = await _firebaseService.getAllStops();
+    if (mounted) {
+      setState(() => _allStops = stops);
+    }
+  }
+
+  void _onSearchChanged(String field) {
+    if (_searchByRoute) return;
+
+    final query = field == 'from' ? _fromController.text : _toController.text;
+    if (query.isEmpty) {
+      setState(() => _suggestions = []);
+      return;
+    }
+
+    final filtered = _allStops.where((stop) {
+      final name = stop.name.toLowerCase();
+      final nameSi = stop.nameSi;
+      final q = query.toLowerCase();
+      return name.contains(q) || nameSi.contains(query);
+    }).toList();
+
+    setState(() {
+      _suggestions = filtered;
+      _activeField = field;
+    });
+  }
+
+  void _onFocusChanged(String field) {
+    if (field == 'from' && !_fromFocus.hasFocus) {
+      Future.delayed(const Duration(milliseconds: 200), () {
+        if (mounted && _activeField == 'from') {
+          setState(() => _suggestions = []);
+        }
+      });
+    }
+    if (field == 'to' && !_toFocus.hasFocus) {
+      Future.delayed(const Duration(milliseconds: 200), () {
+        if (mounted && _activeField == 'to') {
+          setState(() => _suggestions = []);
+        }
+      });
+    }
+  }
 
   Future<void> _searchFare() async {
     if (_searchByRoute) {
@@ -33,6 +98,7 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
     setState(() {
       _isLoading = true;
       _hasSearched = true;
+      _suggestions = []; // Hide suggestions
     });
 
     try {
@@ -58,7 +124,7 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
     final temp = _fromController.text;
     _fromController.text = _toController.text;
     _toController.text = temp;
-    setState(() {});
+    setState(() => _suggestions = []);
   }
 
   @override
@@ -66,11 +132,15 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
     _fromController.dispose();
     _toController.dispose();
     _routeNumberController.dispose();
+    _fromFocus.dispose();
+    _toFocus.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final lang = Provider.of<LanguageProvider>(context);
+
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
       body: CustomScrollView(
@@ -99,16 +169,16 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'ගාස්තු ගණනය 💰',
+                    lang.getText('ගාස්තු ගණනය 💰', 'Fare Calculator 💰'),
                     style: TextStyle(
                       fontSize: 14,
                       color: Colors.white.withOpacity(0.8),
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'බස් ගාස්තුව සොයන්න',
-                    style: TextStyle(
+                  Text(
+                    lang.getText('බස් ගාස්තුව සොයන්න', 'Find Bus Fare'),
+                    style: const TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
@@ -137,7 +207,7 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Text(
-                                'නගරය අනුව',
+                                lang.getText('නගරය අනුව', 'By City'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -162,7 +232,7 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Text(
-                                'මාර්ග අංකය',
+                                lang.getText('මාර්ග අංකය', 'Route No.'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -185,23 +255,35 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
                   if (_searchByRoute) ...[
                     _buildInputField(
                       controller: _routeNumberController,
-                      hint: 'මාර්ග අංකය (උදා: 1, 32, E01)',
+                      hint: lang.getText('මාර්ග අංකය (උදා: 1, 32, E01)',
+                          'Route No. (Ex: 1, 32, E01)'),
                       icon: Icons.tag_rounded,
                     ),
                   ] else ...[
                     _buildInputField(
                       controller: _fromController,
-                      hint: 'කොහෙන්ද? (උදා: Colombo)',
+                      focusNode: _fromFocus,
+                      hint: lang.getText(
+                          'කොහෙන්ද? (උදා: Colombo)', 'From? (Ex: Colombo)'),
                       icon: Icons.trip_origin_rounded,
                     ),
+                    if (_suggestions.isNotEmpty && _activeField == 'from')
+                      _buildSuggestions(lang),
                     const SizedBox(height: 12),
                     Stack(
                       children: [
                         _buildInputField(
                           controller: _toController,
-                          hint: 'කොහේටද? (උදා: Kandy)',
+                          focusNode: _toFocus,
+                          hint: lang.getText(
+                              'කොහේටද? (උදා: Kandy)', 'To? (Ex: Kandy)'),
                           icon: Icons.location_on_rounded,
                         ),
+                        if (_suggestions.isNotEmpty && _activeField == 'to')
+                          Padding(
+                            padding: const EdgeInsets.only(top: 56),
+                            child: _buildSuggestions(lang),
+                          ),
                         Positioned(
                           right: 8,
                           top: 8,
@@ -250,65 +332,57 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
                                 color: AppTheme.deepGreen,
                               ),
                             )
-                          : const Text(
-                              'ගාස්තුව සොයන්න 🔍',
-                              style: TextStyle(
+                          : Text(
+                              lang.getText(
+                                  'ගාස්තුව සොයන්න 🔍', 'Search Fare 🔍'),
+                              style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
                     ),
-                  ),
+                  ).animate().scale(delay: 400.ms),
                 ],
               ),
             ).animate().fadeIn(duration: 400.ms).slideY(begin: -0.1, end: 0),
           ),
-
-          // Results
-          if (_fareResults.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
-                child: Text(
-                  'ප්‍රතිඵල (${_fareResults.length})',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ),
-
-          if (_fareResults.isNotEmpty)
+          // Search Results
+          if (_isLoading)
+            const SliverFillRemaining(
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_fareResults.isNotEmpty)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+              padding: const EdgeInsets.all(24),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
-                    final route = _fareResults[index];
                     return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _FareResultCard(route: route),
-                    )
-                        .animate()
-                        .fadeIn(delay: (100 * index).ms, duration: 400.ms)
-                        .slideY(begin: 0.1, end: 0);
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: _FareResultCard(
+                        route: _fareResults[index],
+                        isSinhala: lang.isSinhala,
+                      ),
+                    ).animate().fadeIn(delay: (index * 100).ms).slideX();
                   },
                   childCount: _fareResults.length,
                 ),
               ),
             )
-          else if (_hasSearched && !_isLoading)
+          else if (_hasSearched)
             SliverFillRemaining(
-              child: Center(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.all(48),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(Icons.search_off_rounded,
-                        size: 64, color: Colors.grey.shade300),
+                        size: 80, color: Colors.grey.shade300),
                     const SizedBox(height: 16),
                     Text(
-                      'ගාස්තු තොරතුරු හමු නොවීය',
+                      lang.getText('ගාස්තු තොරතුරු හමු නොවීය',
+                          'Fare information not found'),
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
@@ -317,7 +391,8 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'වෙනත් නගර නම් භාවිතා කරන්න',
+                      lang.getText('වෙනත් නගර නම් භාවිතා කරන්න',
+                          'Try using other city names'),
                       style:
                           TextStyle(fontSize: 14, color: Colors.grey.shade400),
                     ),
@@ -334,23 +409,92 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
     required TextEditingController controller,
     required String hint,
     required IconData icon,
+    FocusNode? focusNode,
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.15),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withOpacity(0.3)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.1),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: TextField(
         controller: controller,
-        style: const TextStyle(color: Colors.white),
+        focusNode: focusNode,
+        style: const TextStyle(
+          color: Colors.black87,
+          fontWeight: FontWeight.w600,
+          fontSize: 16,
+        ),
+        cursorColor: AppTheme.deepGreen,
         decoration: InputDecoration(
           hintText: hint,
-          hintStyle: TextStyle(color: Colors.white.withOpacity(0.5)),
-          prefixIcon: Icon(icon, color: Colors.white.withOpacity(0.7)),
+          hintStyle: TextStyle(
+            color: Colors.grey.shade400,
+            fontWeight: FontWeight.w400,
+          ),
+          prefixIcon: Icon(icon, color: AppTheme.deepGreen.withOpacity(0.7)),
           border: InputBorder.none,
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSuggestions(LanguageProvider lang) {
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 200),
+      margin: const EdgeInsets.only(top: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.2),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: ListView.separated(
+          shrinkWrap: true,
+          padding: EdgeInsets.zero,
+          itemCount: _suggestions.length,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (context, index) {
+            final stop = _suggestions[index];
+            return ListTile(
+              dense: true,
+              leading: Icon(Icons.location_on_rounded,
+                  size: 18, color: AppTheme.deepGreen.withOpacity(0.7)),
+              title: Text(
+                stop.getDisplayName(lang.isSinhala),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                stop.getDisplayName(!lang.isSinhala),
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+              ),
+              onTap: () {
+                setState(() {
+                  if (_activeField == 'from') {
+                    _fromController.text = stop.name;
+                  } else {
+                    _toController.text = stop.name;
+                  }
+                  _suggestions = [];
+                });
+              },
+            );
+          },
         ),
       ),
     );
@@ -360,8 +504,9 @@ class _FareCalculatorScreenState extends State<FareCalculatorScreen> {
 // Fare Result Card - shows all fare types
 class _FareResultCard extends StatelessWidget {
   final BusRoute route;
+  final bool isSinhala;
 
-  const _FareResultCard({required this.route});
+  const _FareResultCard({required this.route, required this.isSinhala});
 
   @override
   Widget build(BuildContext context) {
@@ -408,7 +553,7 @@ class _FareResultCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      route.getDisplayName(true),
+                      route.getDisplayName(isSinhala),
                       style: const TextStyle(
                         fontWeight: FontWeight.w600,
                         fontSize: 15,
@@ -445,7 +590,7 @@ class _FareResultCard extends StatelessWidget {
                           ),
                           const SizedBox(width: 10),
                           Text(
-                            entry.key,
+                            _getFareLabel(entry.key, isSinhala),
                             style: TextStyle(
                               fontSize: 14,
                               color: Colors.grey.shade700,
@@ -475,13 +620,31 @@ class _FareResultCard extends StatelessWidget {
           ] else ...[
             const SizedBox(height: 12),
             Text(
-              'ගාස්තු තොරතුරු නැත',
+              isSinhala ? 'ගාස්තු තොරතුරු නැත' : 'No fare information',
               style: TextStyle(fontSize: 13, color: Colors.grey.shade400),
             ),
           ],
         ],
       ),
     );
+  }
+
+  String _getFareLabel(String type, bool isSi) {
+    if (!isSi) return type;
+    switch (type) {
+      case 'Normal':
+        return 'සාමාන්‍ය';
+      case 'Semi Luxury':
+        return 'අර්ධ සුඛෝපභෝගී';
+      case 'A/C':
+        return 'A/C';
+      case 'Super Luxury':
+        return 'අති සුඛෝපභෝගී';
+      case 'Expressway':
+        return 'අධිවේගී';
+      default:
+        return type;
+    }
   }
 
   IconData _getFareIcon(String type) {

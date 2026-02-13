@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:provider/provider.dart';
 import '../config/theme.dart';
 import '../models/emergency_contact.dart';
 import '../services/firebase_service.dart';
+import '../providers/language_provider.dart';
 
 class EmergencyScreen extends StatefulWidget {
   const EmergencyScreen({super.key});
@@ -24,20 +26,28 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
   }
 
   Future<void> _loadContacts() async {
-    _contacts = (await _firebaseService.getEmergencyContacts())
-        .cast<EmergencyContact>();
+    final contactMaps = await _firebaseService.getEmergencyContacts();
+    _contacts = contactMaps
+        .asMap()
+        .entries
+        .map((entry) => EmergencyContact.fromFirestore(
+              entry.value,
+              'emergency_${entry.key}',
+            ))
+        .toList();
     setState(() => _isLoading = false);
   }
 
-  Future<void> _makeCall(String number) async {
+  Future<void> _makeCall(String number, LanguageProvider lang) async {
     final Uri phoneUri = Uri(scheme: 'tel', path: number);
     if (await canLaunchUrl(phoneUri)) {
       await launchUrl(phoneUri);
     } else {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('ඇමතුම ලබා ගත නොහැක'),
+          SnackBar(
+            content:
+                Text(lang.getText('ඇමතුම ලබා ගත නොහැක', 'Cannot make call')),
             backgroundColor: Colors.red,
           ),
         );
@@ -81,6 +91,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = Provider.of<LanguageProvider>(context);
+
     return Scaffold(
       body: CustomScrollView(
         slivers: [
@@ -139,9 +151,9 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  const Text(
-                    'හදිසි ඇමතුම් 🚨',
-                    style: TextStyle(
+                  Text(
+                    lang.getText('හදිසි ඇමතුම් 🚨', 'Emergency Calls 🚨'),
+                    style: const TextStyle(
                       fontSize: 26,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
@@ -149,7 +161,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'බස් එකේදී කරදරයක් වුණොත් මෙතනින් call කරන්න',
+                    lang.getText('බස් එකේදී කරදරයක් වුණොත් මෙතනින් call කරන්න',
+                        'Call here if you face any trouble on the bus'),
                     style: TextStyle(
                       fontSize: 14,
                       color: Colors.white.withOpacity(0.85),
@@ -169,7 +182,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                 children: [
                   // Big 119 button
                   GestureDetector(
-                    onTap: () => _makeCall('119'),
+                    onTap: () => _makeCall('119', lang),
                     child: Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(vertical: 24),
@@ -189,12 +202,12 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                           ),
                         ],
                       ),
-                      child: const Column(
+                      child: Column(
                         children: [
-                          Icon(Icons.phone_in_talk_rounded,
+                          const Icon(Icons.phone_in_talk_rounded,
                               color: Colors.white, size: 40),
-                          SizedBox(height: 8),
-                          Text(
+                          const SizedBox(height: 8),
+                          const Text(
                             '119',
                             style: TextStyle(
                               fontSize: 40,
@@ -203,8 +216,9 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                             ),
                           ),
                           Text(
-                            'පොලිස් හදිසි ඇමතුම',
-                            style: TextStyle(
+                            lang.getText(
+                                'පොලිස් හදිසි ඇමතුම', 'Police Emergency'),
+                            style: const TextStyle(
                               fontSize: 14,
                               color: Colors.white70,
                             ),
@@ -219,11 +233,11 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
 
                   const SizedBox(height: 24),
 
-                  const Align(
+                  Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      'වෙනත් අංක',
-                      style: TextStyle(
+                      lang.getText('වෙනත් අංක', 'Other Numbers'),
+                      style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
                       ),
@@ -242,7 +256,7 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: GestureDetector(
-                          onTap: () => _makeCall(contact.number),
+                          onTap: () => _makeCall(contact.number, lang),
                           child: Container(
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
@@ -273,7 +287,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        contact.nameSinhala.isNotEmpty
+                                        lang.isSinhala &&
+                                                contact.nameSinhala.isNotEmpty
                                             ? contact.nameSinhala
                                             : contact.name,
                                         style: const TextStyle(
@@ -281,14 +296,18 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                                           fontSize: 15,
                                         ),
                                       ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        contact.name,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: Colors.grey.shade600,
+                                      if (lang.isSinhala &&
+                                          contact.nameSinhala.isNotEmpty)
+                                        const SizedBox(height: 2),
+                                      if (lang.isSinhala &&
+                                          contact.nameSinhala.isNotEmpty)
+                                        Text(
+                                          contact.name,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: Colors.grey.shade600,
+                                          ),
                                         ),
-                                      ),
                                     ],
                                   ),
                                 ),

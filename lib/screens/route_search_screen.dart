@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:provider/provider.dart';
 import '../config/theme.dart';
 import '../models/bus_route.dart';
 import '../services/firebase_service.dart';
+import '../providers/language_provider.dart';
+import 'route_detail_screen.dart';
 
 class RouteSearchScreen extends StatefulWidget {
   const RouteSearchScreen({super.key});
@@ -44,6 +47,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = Provider.of<LanguageProvider>(context);
+
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
       body: CustomScrollView(
@@ -68,16 +73,16 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'මාර්ග සොයන්න 🔍',
+                    lang.getText('මාර්ග සොයන්න 🔍', 'Search Routes 🔍'),
                     style: TextStyle(
                       fontSize: 14,
                       color: Colors.white.withOpacity(0.8),
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'බස් මාර්ගය සොයන්න',
-                    style: TextStyle(
+                  Text(
+                    lang.getText('බස් මාර්ගය සොයන්න', 'Search Bus Route'),
+                    style: const TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
@@ -103,7 +108,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       onSubmitted: _search,
                       textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
-                        hintText: 'මාර්ග අංකය, නගරය...',
+                        hintText: lang.getText(
+                            'මාර්ග අංකය, නගරය...', 'Route number, city...'),
                         hintStyle: TextStyle(color: Colors.grey.shade400),
                         prefixIcon:
                             Icon(Icons.search, color: Colors.grey.shade400),
@@ -141,35 +147,35 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 child: Row(
                   children: [
                     _FilterChip(
-                      label: 'කොළඹ',
+                      label: lang.getText('කොළඹ', 'Colombo'),
                       onTap: () {
                         _searchController.text = 'Colombo';
                         _search('Colombo');
                       },
                     ),
                     _FilterChip(
-                      label: 'මහනුවර',
+                      label: lang.getText('මහනුවර', 'Kandy'),
                       onTap: () {
                         _searchController.text = 'Kandy';
                         _search('Kandy');
                       },
                     ),
                     _FilterChip(
-                      label: 'ගාල්ල',
+                      label: lang.getText('ගාල්ල', 'Galle'),
                       onTap: () {
                         _searchController.text = 'Galle';
                         _search('Galle');
                       },
                     ),
                     _FilterChip(
-                      label: 'මාතර',
+                      label: lang.getText('මාතර', 'Matara'),
                       onTap: () {
                         _searchController.text = 'Matara';
                         _search('Matara');
                       },
                     ),
                     _FilterChip(
-                      label: 'යාපනය',
+                      label: lang.getText('යාපනය', 'Jaffna'),
                       onTap: () {
                         _searchController.text = 'Jaffna';
                         _search('Jaffna');
@@ -197,7 +203,20 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                     final route = _results[index];
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: _RouteResultCard(route: route),
+                      child: GestureDetector(
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => RouteDetailScreen(route: route),
+                            ),
+                          );
+                        },
+                        child: _RouteResultCard(
+                          route: route,
+                          isSinhala: lang.isSinhala,
+                        ),
+                      ),
                     )
                         .animate()
                         .fadeIn(delay: (100 * index).ms, duration: 400.ms)
@@ -211,16 +230,18 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
             SliverFillRemaining(
               child: _EmptyState(
                 icon: Icons.search_off_rounded,
-                title: 'ප්‍රතිඵල හමු නොවීය',
-                subtitle: 'වෙනත් නමකින් සොයන්න',
+                title: lang.getText('ප්‍රතිඵල හමු නොවීය', 'No results found'),
+                subtitle: lang.getText(
+                    'වෙනත් නමකින් සොයන්න', 'Try searching with another name'),
               ),
             )
           else
             SliverFillRemaining(
               child: _EmptyState(
                 icon: Icons.directions_bus_rounded,
-                title: 'මාර්ගයක් සොයන්න',
-                subtitle: 'මාර්ග අංකය හෝ නගරය ලියන්න',
+                title: lang.getText('මාර්ගයක් සොයන්න', 'Search for a route'),
+                subtitle: lang.getText(
+                    'මාර්ග අංකය හෝ නගරය ලියන්න', 'Enter route number or city'),
               ),
             ),
         ],
@@ -271,8 +292,9 @@ class _FilterChip extends StatelessWidget {
 
 class _RouteResultCard extends StatelessWidget {
   final BusRoute route;
+  final bool isSinhala;
 
-  const _RouteResultCard({required this.route});
+  const _RouteResultCard({required this.route, required this.isSinhala});
 
   @override
   Widget build(BuildContext context) {
@@ -317,7 +339,7 @@ class _RouteResultCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  route.getDisplayName(true),
+                  route.getDisplayName(isSinhala),
                   style: const TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 15,
@@ -337,10 +359,13 @@ class _RouteResultCard extends StatelessWidget {
                   spacing: 6,
                   children: [
                     if (route.normalFare != null)
-                      _FareTag(label: 'සාමාන්‍ය', fare: route.normalFare!),
+                      _FareTag(
+                        label: isSinhala ? 'සාමාන්‍ය' : 'Normal',
+                        fare: route.normalFare!,
+                      ),
                     if (route.expresswayFare != null)
                       _FareTag(
-                        label: 'අධිවේගී',
+                        label: isSinhala ? 'අධිවේගී' : 'Expressway',
                         fare: route.expresswayFare!,
                         color: Colors.blue,
                       ),
