@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -5,10 +6,12 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:provider/provider.dart';
+import 'package:http/http.dart' as http;
 import '../config/theme.dart';
 import '../models/bus_route.dart';
 import '../providers/language_provider.dart';
 import '../services/firebase_service.dart';
+import '../services/location_service.dart';
 
 class MapScreen extends StatefulWidget {
   final BusRoute? initialRoute;
@@ -20,6 +23,7 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen> {
   final _firebaseService = FirebaseService();
+  final _locationService = LocationService();
   final MapController _mapController = MapController();
 
   // State
@@ -28,6 +32,15 @@ class _MapScreenState extends State<MapScreen> {
   bool _isLocating = false;
   LatLng? _currentLocation;
   BusRoute? _selectedRoute;
+  List<LatLng> _routePoints = [];
+  bool _isFetchingRoute = false;
+
+  // Navigation state
+  bool _isNavigationMode = false;
+  List<Map<String, dynamic>> _navigationSteps = [];
+  double _totalDistance = 0;
+  double _totalDuration = 0;
+  int _currentStepIndex = 0;
 
   // Route markers (geocoded from/to locations)
   final Map<String, LatLng> _routeFromMarkers = {};
@@ -71,11 +84,19 @@ class _MapScreenState extends State<MapScreen> {
   // ============ GEOCODE ROUTES ============
   Future<void> _geocodeRoutes(List<BusRoute> routes) async {
     for (final route in routes) {
+      // Skip if already geocoded
+      if (_routeFromMarkers.containsKey(route.id) &&
+          _routeToMarkers.containsKey(route.id)) continue;
+
       try {
+        // SMALL DELAY to prevent "Geocoding failed ... Timeout"
+        await Future.delayed(const Duration(milliseconds: 200));
+
         // Geocode FROM
         final fromLocations = await locationFromAddress(
           '${route.from}, Sri Lanka',
-        );
+        ).timeout(const Duration(seconds: 5));
+
         if (fromLocations.isNotEmpty) {
           _routeFromMarkers[route.id] = LatLng(
             fromLocations.first.latitude,
@@ -83,21 +104,29 @@ class _MapScreenState extends State<MapScreen> {
           );
         }
 
+        // Another small delay
+        await Future.delayed(const Duration(milliseconds: 100));
+
         // Geocode TO
         final toLocations = await locationFromAddress(
           '${route.to}, Sri Lanka',
-        );
+        ).timeout(const Duration(seconds: 5));
+
         if (toLocations.isNotEmpty) {
           _routeToMarkers[route.id] = LatLng(
             toLocations.first.latitude,
             toLocations.first.longitude,
           );
         }
+
+        if (mounted) setState(() {}); // Update markers on map as they load
       } catch (e) {
-        debugPrint('Geocoding failed for ${route.routeNumber}: $e');
+        debugPrint(
+            'Geocoding failed for ${route.routeNumber} (${route.from} to ${route.to}): $e');
+        // If it's a timeout OR IO error, we might want to stop or retry later,
+        // but for now we just continue to the next route to prevent blocking all markers.
       }
     }
-    if (mounted) setState(() {});
   }
 
   // ============ GET CURRENT LOCATION ============
@@ -105,42 +134,20 @@ class _MapScreenState extends State<MapScreen> {
     setState(() => _isLocating = true);
 
     try {
-      // Check permission
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          if (mounted) setState(() => _isLocating = false);
-          return;
-        }
-      }
+      final position = await _locationService.getCurrentPosition();
 
-      if (permission == LocationPermission.deniedForever) {
-        if (mounted) setState(() => _isLocating = false);
-        return;
-      }
-
-      // Check if location service enabled
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        if (mounted) {
-          setState(() => _isLocating = false);
-          _showLocationDisabledDialog();
-        }
-        return;
-      }
-
-      final position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-      );
-
-      if (mounted) {
+      if (position != null && mounted) {
         setState(() {
           _currentLocation = LatLng(position.latitude, position.longitude);
           _isLocating = false;
         });
         // Move map to current location
         _mapController.move(_currentLocation!, 14);
+      } else {
+        if (mounted) {
+          setState(() => _isLocating = false);
+          _showLocationDisabledDialog();
+        }
       }
     } catch (e) {
       debugPrint('Location error: $e');
@@ -179,13 +186,19 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   // ============ SELECT ROUTE → FIT BOUNDS ============
-  void _selectRoute(BusRoute route) {
-    setState(() => _selectedRoute = route);
+  Future<void> _selectRoute(BusRoute route) async {
+    setState(() {
+      _selectedRoute = route;
+      _routePoints = [];
+    });
 
     final from = _routeFromMarkers[route.id];
     final to = _routeToMarkers[route.id];
 
     if (from != null && to != null) {
+      // Fetch actual road path
+      _fetchRoadPoints(from, to);
+
       // Fit map to show both points
       final bounds = LatLngBounds.fromPoints([from, to]);
       _mapController.fitCamera(
@@ -199,6 +212,117 @@ class _MapScreenState extends State<MapScreen> {
     } else if (to != null) {
       _mapController.move(to, 13);
     }
+  }
+
+  // ============ FETCH ROAD POINTS (OSRM) ============
+  Future<void> _fetchRoadPoints(LatLng start, LatLng end) async {
+    setState(() => _isFetchingRoute = true);
+    try {
+      final url = 'https://router.project-osrm.org/route/v1/driving/'
+          '${start.longitude},${start.latitude};${end.longitude},${end.latitude}'
+          '?overview=full&geometries=geojson&steps=true';
+
+      final response = await http.get(Uri.parse(url));
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final route = data['routes'][0];
+        final List coordinates = route['geometry']['coordinates'];
+
+        // Extract navigation steps
+        final List<Map<String, dynamic>> steps = [];
+        if (route['legs'] != null && route['legs'].isNotEmpty) {
+          for (var leg in route['legs']) {
+            if (leg['steps'] != null) {
+              for (var step in leg['steps']) {
+                steps.add({
+                  'instruction': step['maneuver']['modifier'] ?? 'continue',
+                  'type': step['maneuver']['type'] ?? 'turn',
+                  'distance': step['distance']?.toDouble() ?? 0.0,
+                  'duration': step['duration']?.toDouble() ?? 0.0,
+                  'name': step['name'] ?? 'Unknown road',
+                });
+              }
+            }
+          }
+        }
+
+        if (mounted) {
+          setState(() {
+            _routePoints = coordinates
+                .map((c) => LatLng(c[1].toDouble(), c[0].toDouble()))
+                .toList();
+            _navigationSteps = steps;
+            _totalDistance = route['distance']?.toDouble() ?? 0.0;
+            _totalDuration = route['duration']?.toDouble() ?? 0.0;
+            _isFetchingRoute = false;
+          });
+        }
+      } else {
+        if (mounted) setState(() => _isFetchingRoute = false);
+      }
+    } catch (e) {
+      debugPrint('Error fetching route: $e');
+      if (mounted) setState(() => _isFetchingRoute = false);
+    }
+  }
+
+  // ============ START NAVIGATION ============
+  void _startNavigation() {
+    if (_selectedRoute == null || _routePoints.isEmpty) return;
+    setState(() {
+      _isNavigationMode = true;
+      _currentStepIndex = 0;
+    });
+
+    // Move map to current location if available
+    if (_currentLocation != null) {
+      _mapController.move(_currentLocation!, 16);
+    }
+  }
+
+  // ============ STOP NAVIGATION ============
+  void _stopNavigation() {
+    setState(() {
+      _isNavigationMode = false;
+      _currentStepIndex = 0;
+    });
+  }
+
+  // ============ GET NAVIGATION ICON ============
+  IconData _getNavigationIcon(String type, String? modifier) {
+    switch (type) {
+      case 'turn':
+        if (modifier?.contains('left') == true) return Icons.turn_left;
+        if (modifier?.contains('right') == true) return Icons.turn_right;
+        return Icons.straight;
+      case 'arrive':
+        return Icons.location_on;
+      case 'depart':
+        return Icons.navigation;
+      case 'roundabout':
+        return Icons.roundabout_left;
+      default:
+        return Icons.straight;
+    }
+  }
+
+  // ============ FORMAT DURATION ============
+  String _formatDuration(double seconds) {
+    final minutes = (seconds / 60).round();
+    if (minutes < 60) {
+      return '$minutes min';
+    }
+    final hours = (minutes / 60).floor();
+    final remainingMinutes = minutes % 60;
+    return '${hours}h ${remainingMinutes}m';
+  }
+
+  // ============ FORMAT DISTANCE ============
+  String _formatDistance(double meters) {
+    if (meters < 1000) {
+      return '${meters.round()} m';
+    }
+    return '${(meters / 1000).toStringAsFixed(1)} km';
   }
 
   // ============ BUILD MARKERS ============
@@ -328,7 +452,19 @@ class _MapScreenState extends State<MapScreen> {
   List<Polyline> _buildPolylines() {
     final lines = <Polyline>[];
 
-    // Draw lines for selected route (or all if none selected)
+    // If a route is selected and we have road points, show them
+    if (_selectedRoute != null && _routePoints.isNotEmpty) {
+      lines.add(
+        Polyline(
+          points: _routePoints,
+          strokeWidth: 5.0,
+          color: AppTheme.primaryRed,
+        ),
+      );
+      return lines;
+    }
+
+    // Draw straight lines for all routes if none selected or if points loading
     final routesToDraw = _selectedRoute != null ? [_selectedRoute!] : _routes;
 
     for (final route in routesToDraw) {
@@ -342,7 +478,7 @@ class _MapScreenState extends State<MapScreen> {
             points: [from, to],
             strokeWidth: isSelected ? 4.0 : 2.0,
             color: isSelected
-                ? AppTheme.primaryRed
+                ? AppTheme.primaryRed.withOpacity(0.5)
                 : Colors.blue.shade400.withOpacity(0.5),
             pattern: isSelected
                 ? const StrokePattern.solid()
@@ -379,8 +515,11 @@ class _MapScreenState extends State<MapScreen> {
               children: [
                 TileLayer(
                   urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.slbusfinder.app',
+                  userAgentPackageName:
+                      'com.kanishkau4.sl_bus_finder', // Match your package name
                   maxZoom: 19,
+                  tileProvider: NetworkTileProvider(),
+                  // Add fallback or error handling if possible
                 ),
                 PolylineLayer(polylines: _buildPolylines()),
                 MarkerLayer(markers: _buildMarkers()),
@@ -439,13 +578,25 @@ class _MapScreenState extends State<MapScreen> {
                           Icon(Icons.map_rounded,
                               color: Colors.blue.shade700, size: 22),
                           const SizedBox(width: 10),
-                          Text(
-                            lang.getText('බස් මාර්ග සිතියම', 'Bus Route Map'),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 16,
+                          Expanded(
+                            child: Text(
+                              lang.getText('බස් මාර්ග සිතියම', 'Bus Route Map'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 16,
+                              ),
                             ),
                           ),
+                          if (_isFetchingRoute)
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor:
+                                    AlwaysStoppedAnimation(AppTheme.primaryRed),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -504,7 +655,7 @@ class _MapScreenState extends State<MapScreen> {
             ),
 
             // ============ SELECTED ROUTE INFO ============
-            if (_selectedRoute != null)
+            if (_selectedRoute != null && !_isNavigationMode)
               Positioned(
                 left: 16,
                 right: 16,
@@ -512,8 +663,31 @@ class _MapScreenState extends State<MapScreen> {
                 child: _SelectedRouteInfo(
                   route: _selectedRoute!,
                   isSinhala: lang.isSinhala,
+                  distance: _totalDistance,
+                  duration: _totalDuration,
+                  hasRouteData: _routePoints.isNotEmpty,
                   onClose: () => setState(() => _selectedRoute = null),
+                  onNavigate: _startNavigation,
                 ).animate().fadeIn(duration: 300.ms).slideY(begin: 0.2),
+              ),
+
+            // ============ NAVIGATION PANEL ============
+            if (_isNavigationMode && _navigationSteps.isNotEmpty)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _NavigationPanel(
+                  steps: _navigationSteps,
+                  currentStepIndex: _currentStepIndex,
+                  totalDistance: _totalDistance,
+                  totalDuration: _totalDuration,
+                  isSinhala: lang.isSinhala,
+                  onStop: _stopNavigation,
+                  getNavigationIcon: _getNavigationIcon,
+                  formatDistance: _formatDistance,
+                  formatDuration: _formatDuration,
+                ).animate().fadeIn(duration: 300.ms).slideY(begin: 0.3),
               ),
 
             // ============ BOTTOM ROUTE LIST ============
@@ -585,13 +759,38 @@ class _MapButton extends StatelessWidget {
 class _SelectedRouteInfo extends StatelessWidget {
   final BusRoute route;
   final bool isSinhala;
+  final double distance;
+  final double duration;
+  final bool hasRouteData;
   final VoidCallback onClose;
+  final VoidCallback onNavigate;
 
   const _SelectedRouteInfo({
     required this.route,
     required this.isSinhala,
+    required this.distance,
+    required this.duration,
+    required this.hasRouteData,
     required this.onClose,
+    required this.onNavigate,
   });
+
+  String _formatDistance(double meters) {
+    if (meters < 1000) {
+      return '${meters.round()} m';
+    }
+    return '${(meters / 1000).toStringAsFixed(1)} km';
+  }
+
+  String _formatDuration(double seconds) {
+    final minutes = (seconds / 60).round();
+    if (minutes < 60) {
+      return '$minutes min';
+    }
+    final hours = (minutes / 60).floor();
+    final remainingMinutes = minutes % 60;
+    return '${hours}h ${remainingMinutes}m';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -610,103 +809,182 @@ class _SelectedRouteInfo extends StatelessWidget {
           ),
         ],
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // Route Badge
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              gradient: isExpressway
-                  ? LinearGradient(
-                      colors: [Colors.blue.shade700, Colors.blue.shade400])
-                  : AppTheme.primaryGradient,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Center(
-              child: Text(
-                route.routeNumber,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
+          Row(
+            children: [
+              // Route Badge
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  gradient: isExpressway
+                      ? LinearGradient(
+                          colors: [Colors.blue.shade700, Colors.blue.shade400])
+                      : AppTheme.primaryGradient,
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-          const SizedBox(width: 14),
-
-          // Info
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  route.getDisplayName(isSinhala),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: isExpressway
-                            ? Colors.blue.withOpacity(0.1)
-                            : AppTheme.deepGreen.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        isExpressway
-                            ? (isSinhala ? 'අධිවේගී' : 'Expressway')
-                            : (isSinhala ? 'සාමාන්‍ය' : 'Normal'),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: isExpressway
-                              ? Colors.blue.shade700
-                              : AppTheme.deepGreen,
-                        ),
-                      ),
+                child: Center(
+                  child: Text(
+                    route.routeNumber,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
                     ),
-                    if (route.normalFare != null ||
-                        route.expresswayFare != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        'Rs.${(route.expresswayFare ?? route.normalFare ?? 0).toStringAsFixed(0)}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey.shade600,
-                        ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+
+              // Info
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      route.getDisplayName(isSinhala),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
                       ),
-                    ],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: isExpressway
+                                ? Colors.blue.withOpacity(0.1)
+                                : AppTheme.deepGreen.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            isExpressway
+                                ? (isSinhala ? 'අධිවේගී' : 'Expressway')
+                                : (isSinhala ? 'සාමාන්‍ය' : 'Normal'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isExpressway
+                                  ? Colors.blue.shade700
+                                  : AppTheme.deepGreen,
+                            ),
+                          ),
+                        ),
+                        if (route.normalFare != null ||
+                            route.expresswayFare != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            'Rs.${(route.expresswayFare ?? route.normalFare ?? 0).toStringAsFixed(0)}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ],
                 ),
-              ],
-            ),
+              ),
+
+              // Close
+              GestureDetector(
+                onTap: onClose,
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child:
+                      Icon(Icons.close, size: 18, color: Colors.grey.shade600),
+                ),
+              ),
+            ],
           ),
 
-          // Close
-          GestureDetector(
-            onTap: onClose,
-            child: Container(
-              padding: const EdgeInsets.all(8),
+          // Route stats and navigation button
+          if (hasRouteData) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(10),
+                color: Colors.blue.shade50,
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(Icons.close, size: 18, color: Colors.grey.shade600),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Icon(Icons.straighten,
+                            size: 18, color: Colors.blue.shade700),
+                        const SizedBox(width: 6),
+                        Text(
+                          _formatDistance(distance),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.blue.shade700,
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Icon(Icons.access_time,
+                            size: 18, color: Colors.blue.shade700),
+                        const SizedBox(width: 6),
+                        Text(
+                          _formatDuration(duration),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.blue.shade700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+            const SizedBox(height: 8),
+            GestureDetector(
+              onTap: onNavigate,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.blue.shade600, Colors.blue.shade400],
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.navigation, color: Colors.white, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      isSinhala ? 'යාත්‍රාව ආරම්භ කරන්න' : 'Start Navigation',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -983,6 +1261,256 @@ class _LegendDot extends StatelessWidget {
           style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
         ),
       ],
+    );
+  }
+}
+
+// ============ NAVIGATION PANEL ============
+class _NavigationPanel extends StatelessWidget {
+  final List<Map<String, dynamic>> steps;
+  final int currentStepIndex;
+  final double totalDistance;
+  final double totalDuration;
+  final bool isSinhala;
+  final VoidCallback onStop;
+  final IconData Function(String, String?) getNavigationIcon;
+  final String Function(double) formatDistance;
+  final String Function(double) formatDuration;
+
+  const _NavigationPanel({
+    required this.steps,
+    required this.currentStepIndex,
+    required this.totalDistance,
+    required this.totalDuration,
+    required this.isSinhala,
+    required this.onStop,
+    required this.getNavigationIcon,
+    required this.formatDistance,
+    required this.formatDuration,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (steps.isEmpty) return const SizedBox.shrink();
+
+    final currentStep =
+        currentStepIndex < steps.length ? steps[currentStepIndex] : steps.last;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(28),
+          topRight: Radius.circular(28),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.15),
+            blurRadius: 20,
+            offset: const Offset(0, -5),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Current Step Header
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Colors.blue.shade700, Colors.blue.shade500],
+              ),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(28),
+                topRight: Radius.circular(28),
+              ),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    // Navigation Icon
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        getNavigationIcon(
+                          currentStep['type'] ?? 'turn',
+                          currentStep['instruction'],
+                        ),
+                        color: Colors.white,
+                        size: 32,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+
+                    // Instruction
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            currentStep['name'] ?? 'Continue',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            formatDistance(currentStep['distance'] ?? 0.0),
+                            style: TextStyle(
+                              color: Colors.white.withOpacity(0.9),
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Stop Button
+                    GestureDetector(
+                      onTap: onStop,
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.2),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.close,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 16),
+
+                // ETA and Distance
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.access_time,
+                              color: Colors.white, size: 18),
+                          const SizedBox(width: 6),
+                          Text(
+                            formatDuration(totalDuration),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        width: 1,
+                        height: 20,
+                        color: Colors.white.withOpacity(0.3),
+                      ),
+                      Row(
+                        children: [
+                          const Icon(Icons.straighten,
+                              color: Colors.white, size: 18),
+                          const SizedBox(width: 6),
+                          Text(
+                            formatDistance(totalDistance),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Upcoming Steps
+          Container(
+            constraints: const BoxConstraints(maxHeight: 200),
+            child: ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              shrinkWrap: true,
+              itemCount: steps.length > currentStepIndex + 1
+                  ? (steps.length - currentStepIndex - 1).clamp(0, 3)
+                  : 0,
+              itemBuilder: (context, index) {
+                final stepIndex = currentStepIndex + index + 1;
+                if (stepIndex >= steps.length) return const SizedBox.shrink();
+
+                final step = steps[stepIndex];
+                return Container(
+                  margin:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        getNavigationIcon(
+                          step['type'] ?? 'turn',
+                          step['instruction'],
+                        ),
+                        color: Colors.grey.shade600,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          step['name'] ?? 'Continue',
+                          style: TextStyle(
+                            color: Colors.grey.shade800,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Text(
+                        formatDistance(step['distance'] ?? 0.0),
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+
+          const SizedBox(height: 8),
+        ],
+      ),
     );
   }
 }
